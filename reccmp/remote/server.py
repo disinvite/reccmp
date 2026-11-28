@@ -1,21 +1,3 @@
-"""The reccmp daemon's HTTP server.
-
-build state machine (DaemonApp.handle_watch_event; no timing; events in):
-    build state: READY | STALE | PENDING | FAILED
-    initial state: PENDING
-
-    FAILED: ignore everything except CONFIG_CHANGED and CONFIG_FAILED
-
-    BUILD_STALE        -> STALE
-    ARTIFACT_CHANGED   -> PENDING
-    BUILD_CURRENT      PENDING: -> READY; reset
-                       STALE: no change
-    DATA_CHANGED       READY: reset
-                       otherwise: no change
-    CONFIG_CHANGED     -> PENDING; the watcher follows with BUILD_STALE or BUILD_CURRENT
-    CONFIG_FAILED      -> FAILED; error stays on watcher.error
-"""
-
 import asyncio
 import contextlib
 import enum
@@ -96,22 +78,39 @@ class DaemonApp:
     def status(self) -> DaemonStatus:
         if self.watch_error is not None:
             return DaemonStatus.FAILED
+
         if self.build is BuildState.FAILED:
             return DaemonStatus.FAILED
+
         if self.resetting or self.reset_requested.is_set():
             return DaemonStatus.BUILDING
+
         if self.build in (BuildState.STALE, BuildState.PENDING):
             return DaemonStatus.STALE
+
         if self.reset_error is not None:
             return DaemonStatus.FAILED
+
         return DaemonStatus.READY
+
+    @property
+    def status_text(self) -> str:
+        if self.status is DaemonStatus.BUILDING:
+            return "Analyzing binaries..."
+
+        if self.build is BuildState.STALE:
+            return "Waiting for recompile..."
+
+        return "Waiting for build output..."
 
     @property
     def error(self) -> str | None:
         if self.watch_error is not None:
             return self.watch_error
+
         if self.build is BuildState.FAILED:
             return self.watcher.error
+
         return self.reset_error
 
     def request_stop(self):
@@ -123,10 +122,10 @@ class DaemonApp:
         self.reset_requested.set()
 
     def rerun(self):
-        # Manual override for a code change that never produced a recompile.
-        # CLAUDE SAYS: Also for an exe and pdb write that never settled into one.
+        """Attempt a reccmp rebuild regardless of the current state."""
         if self.build in (BuildState.STALE, BuildState.PENDING):
             self.build = BuildState.READY
+
         self.request_reset()
 
     def bump(self):
@@ -269,8 +268,6 @@ class DaemonApp:
         except asyncio.CancelledError:
             pass
         except Exception:  # pylint: disable=broad-exception-caught
-            # CLAUDE SAYS: No more file changes will be seen, so the results
-            # can't be trusted from here on.
             logger.exception("The file watcher stopped")
             self.watch_error = traceback.format_exc()
 
@@ -309,7 +306,7 @@ async def handle_report(request):
         raise web.HTTPInternalServerError(text=state.error)
 
     if state.status is not DaemonStatus.READY:
-        raise web.HTTPServiceUnavailable()
+        raise web.HTTPServiceUnavailable(text=state.status_text)
 
     diff_included = request.query.get("diffs", "0") != "0"
     library_included = request.query.get("library", "1") != "0"
@@ -329,7 +326,7 @@ async def handle_addr(request):
         raise web.HTTPInternalServerError(text=state.error)
 
     if state.status is not DaemonStatus.READY:
-        raise web.HTTPServiceUnavailable()
+        raise web.HTTPServiceUnavailable(text=state.status_text)
 
     int_addr = int(request.match_info["addr"])
 

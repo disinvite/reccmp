@@ -1,7 +1,11 @@
 """Testing how the daemon responds to file watcher events."""
 
 import asyncio
+import contextlib
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import Mock, patch
 import pytest
 from reccmp.project.common import (
     RECCMP_BUILD_CONFIG,
@@ -182,55 +186,70 @@ def test_config_failure(daemon: DaemonApp):
     assert daemon.error == "Traceback"
 
 
-async def run_reccmp_worker(daemon: DaemonApp):
-    """CLAUDE SAYS: Runs the reccmp worker until one requested run finishes."""
-    loop = asyncio.get_running_loop()
-    daemon.request_reccmp()
+@contextlib.asynccontextmanager
+async def reccmp_worker(daemon: DaemonApp):
+    """CLAUDE SAYS: Runs the real reccmp worker inside the block."""
     worker = asyncio.create_task(daemon.reccmp_worker())
-    await asyncio.sleep(0)
-    # The executor has one thread, so this waits for the reccmp run.
-    await loop.run_in_executor(daemon.executor, lambda: None)
-    await asyncio.sleep(0)
-    worker.cancel()
-    await worker
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker
+
+
+async def until(predicate: Callable[[], bool]):
+    """CLAUDE SAYS: Polls until the predicate holds, the way a client polls the daemon."""
+    async with asyncio.timeout(5):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+async def settle(daemon: DaemonApp):
+    """CLAUDE SAYS: Waits until no reccmp run is pending or in progress."""
+    await until(lambda: daemon.status is not DaemonStatus.BUILDING)
 
 
 def test_reccmp_failure_until_next_run(daemon: DaemonApp):
     """CLAUDE SAYS: A failed reccmp run is a failure until a run succeeds."""
 
-    def fail():
-        raise RuntimeError("reccmp failed")
+    async def scenario(from_target: Mock):
+        async with reccmp_worker(daemon):
+            send(daemon, WatchEvent.BUILD_CURRENT)
+            await settle(daemon)
+            assert daemon.status is DaemonStatus.FAILED
+            assert daemon.error is not None and "reccmp failed" in daemon.error
 
-    async def scenario():
-        daemon.run_reccmp = fail  # type: ignore[method-assign]
-        start_current(daemon)
-        await run_reccmp_worker(daemon)
-        assert daemon.status is DaemonStatus.FAILED
-        assert daemon.error is not None and "reccmp failed" in daemon.error
+            from_target.side_effect = None
+            daemon.rerun()
+            await settle(daemon)
+            assert daemon.status is DaemonStatus.READY
 
-        daemon.run_reccmp = lambda: None  # type: ignore[method-assign]
-        await run_reccmp_worker(daemon)
-        assert daemon.error is None
-
-    asyncio.run(scenario())
+    with patch(
+        "reccmp.remote.server.Compare.from_target",
+        side_effect=RuntimeError("reccmp failed"),
+    ) as from_target:
+        asyncio.run(scenario(from_target))
 
 
 def test_code_change_after_reccmp_failure_is_stale(daemon: DaemonApp):
     """CLAUDE SAYS: A code change after a failed reccmp run makes the results stale,
     because the recompile will run reccmp again."""
 
-    def fail():
-        raise RuntimeError("reccmp failed")
-
     async def scenario():
-        daemon.run_reccmp = fail  # type: ignore[method-assign]
-        start_current(daemon)
-        await run_reccmp_worker(daemon)
-        assert daemon.status is DaemonStatus.FAILED
-        send(daemon, WatchEvent.BUILD_STALE)
-        assert daemon.status is DaemonStatus.STALE
+        async with reccmp_worker(daemon):
+            send(daemon, WatchEvent.BUILD_CURRENT)
+            await settle(daemon)
+            assert daemon.status is DaemonStatus.FAILED
 
-    asyncio.run(scenario())
+            send(daemon, WatchEvent.BUILD_STALE)
+            assert daemon.status is DaemonStatus.STALE
+
+    with patch(
+        "reccmp.remote.server.Compare.from_target",
+        side_effect=RuntimeError("reccmp failed"),
+    ):
+        asyncio.run(scenario())
 
 
 def test_rerun_after_code_change_is_ready(daemon: DaemonApp):
@@ -258,20 +277,77 @@ def test_watcher_crash_is_a_failure(daemon: DaemonApp):
         yield WatchEvent.BUILD_CURRENT
         raise RuntimeError("watcher crashed")
 
-    daemon.watcher.events = crash  # type: ignore[method-assign]
-    asyncio.run(daemon.watch_worker())
+    with patch.object(daemon.watcher, "events", crash):
+        asyncio.run(daemon.watch_worker())
+
     assert daemon.status is DaemonStatus.FAILED
     assert daemon.error is not None and "watcher crashed" in daemon.error
 
 
-def test_config_failure_during_reccmp_run(daemon: DaemonApp):
-    """A config failure during a reccmp run is still a failure after the run finishes."""
-    start_current(daemon)
-    daemon.watcher.error = "Traceback"
-    daemon.run_reccmp = lambda: send(  # type: ignore[method-assign]
-        daemon, WatchEvent.CONFIG_FAILED
-    )
+def test_config_change_switches_target(daemon: DaemonApp, tmp_path: Path):
+    """CLAUDE SAYS: After a config change, reccmp compares the files of the reloaded target."""
+    BuildFile(
+        project=tmp_path / "project",
+        targets={"ISLE": BuildFileTarget(path=Path("ISLE.EXE"), pdb=Path("ISLE2.PDB"))},
+    ).write_file(tmp_path / "build" / RECCMP_BUILD_CONFIG)
 
-    asyncio.run(run_reccmp_worker(daemon))
-    assert daemon.status is DaemonStatus.FAILED
-    assert daemon.error == "Traceback"
+    event = daemon.watcher.reload()
+    assert event is WatchEvent.CONFIG_CHANGED
+
+    async def scenario():
+        async with reccmp_worker(daemon):
+            send(daemon, event, WatchEvent.BUILD_CURRENT)
+            await settle(daemon)
+
+    with patch("reccmp.remote.server.Compare.from_target") as from_target:
+        asyncio.run(scenario())
+
+    assert from_target.call_args.args[0].recompiled_pdb.name == "ISLE2.PDB"
+
+
+def test_data_change_after_reccmp_failure_runs_reccmp(daemon: DaemonApp):
+    """CLAUDE SAYS: A data source change retries a failed reccmp run."""
+
+    async def scenario():
+        async with reccmp_worker(daemon):
+            send(daemon, WatchEvent.BUILD_CURRENT)
+            await settle(daemon)
+            assert daemon.status is DaemonStatus.FAILED
+
+            send(daemon, WatchEvent.DATA_CHANGED)
+            await settle(daemon)
+
+    with patch(
+        "reccmp.remote.server.Compare.from_target",
+        side_effect=RuntimeError("reccmp failed"),
+    ) as from_target:
+        asyncio.run(scenario())
+
+    assert from_target.call_count == 2
+
+
+def test_recompile_during_reccmp_run_runs_reccmp_again(daemon: DaemonApp):
+    """CLAUDE SAYS: A recompile that finishes during a reccmp run starts another run."""
+    allowed = threading.Event()
+
+    async def scenario():
+        async with reccmp_worker(daemon):
+            send(daemon, WatchEvent.BUILD_CURRENT)
+            await until(lambda: daemon.reccmp_running)
+
+            send(
+                daemon,
+                WatchEvent.BUILD_STALE,
+                WatchEvent.ARTIFACT_CHANGED,
+                WatchEvent.BUILD_CURRENT,
+            )
+            allowed.set()
+            await settle(daemon)
+
+    with patch(
+        "reccmp.remote.server.Compare.from_target",
+        side_effect=lambda _target: allowed.wait(timeout=5),
+    ) as from_target:
+        asyncio.run(scenario())
+
+    assert from_target.call_count == 2

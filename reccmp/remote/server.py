@@ -48,27 +48,27 @@ class DaemonApp:
     target: RecCmpTarget
     watcher: TargetWatcher
     build: BuildState
-    resetting: bool
+    reccmp_running: bool
     reccmp: Compare
     report: ReccmpStatusReport | None
-    reset_error: str | None
+    reccmp_error: str | None
     watch_error: str | None
     last_update: float
     stop: asyncio.Event
-    reset_requested: asyncio.Event
+    reccmp_requested: asyncio.Event
     executor: ThreadPoolExecutor
 
     def __init__(self, project: RecCmpProject, target: RecCmpTarget):
         self.target = target
         self.watcher = TargetWatcher(project, target)
         self.build = BuildState.PENDING
-        self.resetting = False
+        self.reccmp_running = False
         self.report = None
-        self.reset_error = None
+        self.reccmp_error = None
         self.watch_error = None
         self.last_update = time.monotonic()
         self.stop = asyncio.Event()
-        self.reset_requested = asyncio.Event()
+        self.reccmp_requested = asyncio.Event()
         self.executor = ThreadPoolExecutor(max_workers=1)
 
     MAX_IDLE_S = 600
@@ -82,13 +82,13 @@ class DaemonApp:
         if self.build is BuildState.FAILED:
             return DaemonStatus.FAILED
 
-        if self.resetting or self.reset_requested.is_set():
+        if self.reccmp_running or self.reccmp_requested.is_set():
             return DaemonStatus.BUILDING
 
         if self.build in (BuildState.STALE, BuildState.PENDING):
             return DaemonStatus.STALE
 
-        if self.reset_error is not None:
+        if self.reccmp_error is not None:
             return DaemonStatus.FAILED
 
         return DaemonStatus.READY
@@ -111,22 +111,22 @@ class DaemonApp:
         if self.build is BuildState.FAILED:
             return self.watcher.error
 
-        return self.reset_error
+        return self.reccmp_error
 
     def request_stop(self):
         self.stop.set()
 
-    def request_reset(self):
-        """Rebuild the reccmp core when the reset worker is free.
+    def request_reccmp(self):
+        """Rebuild the reccmp core when the reccmp worker is free.
         If we are already rebuilding, combine any rebuild requests into one."""
-        self.reset_requested.set()
+        self.reccmp_requested.set()
 
     def rerun(self):
         """Attempt a reccmp rebuild regardless of the current state."""
         if self.build in (BuildState.STALE, BuildState.PENDING):
             self.build = BuildState.READY
 
-        self.request_reset()
+        self.request_reccmp()
 
     def bump(self):
         """Keep this session active if a file just changed or the user requested some data."""
@@ -149,7 +149,7 @@ class DaemonApp:
                 # Don't stop yet. Check no-activity timeout on the next pass.
                 pass
 
-    def reset(self):
+    def run_reccmp(self):
         self.reccmp = Compare.from_target(self.target)
         self.report = None
 
@@ -203,26 +203,26 @@ class DaemonApp:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self.executor, self.get_entity, addr)
 
-    async def reset_worker(self):
-        """Rebuild the reccmp internal structures when a reset is requested."""
+    async def reccmp_worker(self):
+        """Rebuild the reccmp internal structures when a reccmp run is requested."""
         try:
             while True:
                 # TODO: Interrupt reccmp core here when this becomes possible.
-                await self.reset_requested.wait()
-                self.resetting = True
-                self.reset_requested.clear()
+                await self.reccmp_requested.wait()
+                self.reccmp_running = True
+                self.reccmp_requested.clear()
                 loop = asyncio.get_running_loop()
                 try:
-                    await loop.run_in_executor(self.executor, self.reset)
+                    await loop.run_in_executor(self.executor, self.run_reccmp)
                 except Exception:  # pylint: disable=broad-exception-caught
                     # Keep the daemon running so the next recompile can try again.
                     logger.exception("Failed to create the reccmp core")
                     # Save the error for HTTP requests received until we can successfully rebuild.
-                    self.reset_error = traceback.format_exc()
+                    self.reccmp_error = traceback.format_exc()
                 else:
-                    self.reset_error = None
+                    self.reccmp_error = None
                 finally:
-                    self.resetting = False
+                    self.reccmp_running = False
         except asyncio.CancelledError:
             pass
 
@@ -250,14 +250,14 @@ class DaemonApp:
                 return
             self.build = BuildState.READY
             logger.info("Recompiled. Rebuilding...")
-            self.request_reset()
+            self.request_reccmp()
 
         elif event is WatchEvent.DATA_CHANGED:
             if self.build is not BuildState.READY:
-                # Wait for the recompile if there is one coming. The reset will read the data then.
+                # Wait for the recompile if there is one coming. The reccmp run will read the data then.
                 return
             logger.info("Data source changed. Rebuilding...")
-            self.request_reset()
+            self.request_reccmp()
 
     async def watch_worker(self):
         """Update reccmp's internal structures when the target's files change."""
@@ -274,7 +274,7 @@ class DaemonApp:
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
         tasks = [
-            asyncio.create_task(self.reset_worker()),
+            asyncio.create_task(self.reccmp_worker()),
             asyncio.create_task(self.watch_worker()),
         ]
         try:

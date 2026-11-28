@@ -56,19 +56,32 @@ def send(daemon: DaemonApp, *events: WatchEvent):
         daemon.handle_watch_event(event)
 
 
+def pending_reccmp(daemon: DaemonApp) -> bool:
+    """CLAUDE SAYS: Has the daemon requested a reccmp run that the worker has not taken yet?"""
+    return daemon.reccmp_requested.is_set()
+
+
+def finish_reccmp(daemon: DaemonApp):
+    """Assert that a reccmp run was started, and then finish it.
+    We can't run the real reccmp worker because we don't have valid artifacts."""
+    assert daemon.status is DaemonStatus.BUILDING
+    daemon.reccmp_requested.clear()
+
+
 def start_current(daemon: DaemonApp):
     """Assert that the daemon came online with a newly recompiled build."""
+    assert not pending_reccmp(daemon)
     send(daemon, WatchEvent.BUILD_CURRENT)
-    # CLAUDE SAYS: Stand in for the reset worker finishing.
-    daemon.reset_requested.clear()
+    finish_reccmp(daemon)
     assert daemon.status is DaemonStatus.READY
 
 
 def start_stale(daemon: DaemonApp):
     """Assert that the daemon came online with an out of date build."""
-    start_current(daemon)
+    assert not pending_reccmp(daemon)
     send(daemon, WatchEvent.BUILD_STALE)
     assert daemon.status is DaemonStatus.STALE
+    assert not pending_reccmp(daemon)
 
 
 def test_code_change_during_cooldown_drops_recompile(daemon: DaemonApp):
@@ -81,7 +94,7 @@ def test_code_change_during_cooldown_drops_recompile(daemon: DaemonApp):
         WatchEvent.BUILD_CURRENT,
     )
     assert daemon.status is DaemonStatus.STALE
-    assert not daemon.reset_requested.is_set()
+    assert not pending_reccmp(daemon)
 
 
 def test_data_change_while_stale_is_dropped(daemon: DaemonApp):
@@ -89,7 +102,7 @@ def test_data_change_while_stale_is_dropped(daemon: DaemonApp):
     start_stale(daemon)
     send(daemon, WatchEvent.DATA_CHANGED)
     assert daemon.status is DaemonStatus.STALE
-    assert not daemon.reset_requested.is_set()
+    assert not pending_reccmp(daemon)
 
 
 def test_data_change_during_cooldown_is_dropped(daemon: DaemonApp):
@@ -97,11 +110,12 @@ def test_data_change_during_cooldown_is_dropped(daemon: DaemonApp):
     start_current(daemon)
     send(daemon, WatchEvent.ARTIFACT_CHANGED, WatchEvent.DATA_CHANGED)
     assert daemon.status is DaemonStatus.STALE
-    assert not daemon.reset_requested.is_set()
+    assert not pending_reccmp(daemon)
 
 
 def test_config_failure_drops_other_events(daemon: DaemonApp):
     """Should not react to events while the target config is invalid."""
+    start_current(daemon)
     send(
         daemon,
         WatchEvent.CONFIG_FAILED,
@@ -111,7 +125,7 @@ def test_config_failure_drops_other_events(daemon: DaemonApp):
         WatchEvent.DATA_CHANGED,
     )
     assert daemon.status is DaemonStatus.FAILED
-    assert not daemon.reset_requested.is_set()
+    assert not pending_reccmp(daemon)
 
     send(daemon, WatchEvent.CONFIG_CHANGED, WatchEvent.BUILD_CURRENT)
     assert daemon.status is DaemonStatus.BUILDING
@@ -119,112 +133,99 @@ def test_config_failure_drops_other_events(daemon: DaemonApp):
 
 def test_config_change_takes_staleness_from_restart(daemon: DaemonApp):
     """A config change clears the stale state left by an earlier code change."""
-    send(
-        daemon,
-        WatchEvent.BUILD_STALE,
-        WatchEvent.CONFIG_CHANGED,
-        WatchEvent.BUILD_CURRENT,
-    )
-    # CLAUDE SAYS: Stand in for the reset worker finishing.
-    daemon.reset_requested.clear()
+    start_stale(daemon)
+    send(daemon, WatchEvent.CONFIG_CHANGED, WatchEvent.BUILD_CURRENT)
+    finish_reccmp(daemon)
     assert daemon.status is DaemonStatus.READY
 
 
 def test_artifact_write_makes_results_stale(daemon: DaemonApp):
     """Results are stale while the exe and pdb are being written."""
     start_current(daemon)
-    daemon.handle_watch_event(WatchEvent.ARTIFACT_CHANGED)
+    send(daemon, WatchEvent.ARTIFACT_CHANGED)
     assert daemon.status is DaemonStatus.STALE
 
 
 def test_code_change_makes_results_stale(daemon: DaemonApp):
     start_current(daemon)
-    daemon.handle_watch_event(WatchEvent.BUILD_STALE)
+    send(daemon, WatchEvent.BUILD_STALE)
     assert daemon.status is DaemonStatus.STALE
-    assert not daemon.reset_requested.is_set()
+    assert not pending_reccmp(daemon)
 
 
-def test_recompile_after_code_change_resets(daemon: DaemonApp):
-    daemon.handle_watch_event(WatchEvent.BUILD_STALE)
-    daemon.handle_watch_event(WatchEvent.ARTIFACT_CHANGED)
-    daemon.handle_watch_event(WatchEvent.BUILD_CURRENT)
-    assert daemon.reset_requested.is_set()
+def test_recompile_after_code_change_runs_reccmp(daemon: DaemonApp):
+    start_stale(daemon)
+    send(daemon, WatchEvent.ARTIFACT_CHANGED, WatchEvent.BUILD_CURRENT)
+    assert pending_reccmp(daemon)
 
 
-def test_data_change_resets(daemon: DaemonApp):
-    daemon.handle_watch_event(WatchEvent.BUILD_CURRENT)
-    daemon.reset_requested.clear()
-    daemon.handle_watch_event(WatchEvent.DATA_CHANGED)
-    assert daemon.reset_requested.is_set()
+def test_data_change_runs_reccmp(daemon: DaemonApp):
+    start_current(daemon)
+    send(daemon, WatchEvent.DATA_CHANGED)
+    assert pending_reccmp(daemon)
 
 
 def test_config_change_waits_for_the_build_state(daemon: DaemonApp):
-    """CLAUDE SAYS: A config change does not reset until the watcher reports
+    """CLAUDE SAYS: A config change does not run reccmp until the watcher reports
     the build as current."""
     start_current(daemon)
-    daemon.handle_watch_event(WatchEvent.CONFIG_CHANGED)
+    send(daemon, WatchEvent.CONFIG_CHANGED)
     assert daemon.status is DaemonStatus.STALE
-    assert not daemon.reset_requested.is_set()
-
-
-def test_startup_resets_on_current_build(daemon: DaemonApp):
-    """CLAUDE SAYS: The first reset waits for the watcher to report the build
-    as current."""
-    assert not daemon.reset_requested.is_set()
-    daemon.handle_watch_event(WatchEvent.BUILD_CURRENT)
-    assert daemon.reset_requested.is_set()
+    assert not pending_reccmp(daemon)
 
 
 def test_config_failure(daemon: DaemonApp):
+    start_current(daemon)
     daemon.watcher.error = "Traceback"
-    daemon.handle_watch_event(WatchEvent.CONFIG_FAILED)
+    send(daemon, WatchEvent.CONFIG_FAILED)
     assert daemon.status is DaemonStatus.FAILED
     assert daemon.error == "Traceback"
 
 
-async def run_reset(daemon: DaemonApp):
-    """CLAUDE SAYS: Runs the reset worker until one requested reset finishes."""
+async def run_reccmp_worker(daemon: DaemonApp):
+    """CLAUDE SAYS: Runs the reccmp worker until one requested run finishes."""
     loop = asyncio.get_running_loop()
-    daemon.request_reset()
-    worker = asyncio.create_task(daemon.reset_worker())
+    daemon.request_reccmp()
+    worker = asyncio.create_task(daemon.reccmp_worker())
     await asyncio.sleep(0)
+    # The executor has one thread, so this waits for the reccmp run.
     await loop.run_in_executor(daemon.executor, lambda: None)
     await asyncio.sleep(0)
     worker.cancel()
     await worker
 
 
-def test_reset_failure_until_next_reset(daemon: DaemonApp):
-    """CLAUDE SAYS: A failed reset is a failure until a reset succeeds."""
+def test_reccmp_failure_until_next_run(daemon: DaemonApp):
+    """CLAUDE SAYS: A failed reccmp run is a failure until a run succeeds."""
 
     def fail():
-        raise RuntimeError("reset failed")
+        raise RuntimeError("reccmp failed")
 
     async def scenario():
-        daemon.reset = fail  # type: ignore[method-assign]
+        daemon.run_reccmp = fail  # type: ignore[method-assign]
         start_current(daemon)
-        await run_reset(daemon)
+        await run_reccmp_worker(daemon)
         assert daemon.status is DaemonStatus.FAILED
-        assert daemon.error is not None and "reset failed" in daemon.error
+        assert daemon.error is not None and "reccmp failed" in daemon.error
 
-        daemon.reset = lambda: None  # type: ignore[method-assign]
-        await run_reset(daemon)
+        daemon.run_reccmp = lambda: None  # type: ignore[method-assign]
+        await run_reccmp_worker(daemon)
         assert daemon.error is None
 
     asyncio.run(scenario())
 
 
-def test_code_change_after_reset_failure_is_stale(daemon: DaemonApp):
-    """CLAUDE SAYS: A code change after a failed reset makes the results stale,
-    because the recompile will reset again."""
+def test_code_change_after_reccmp_failure_is_stale(daemon: DaemonApp):
+    """CLAUDE SAYS: A code change after a failed reccmp run makes the results stale,
+    because the recompile will run reccmp again."""
 
     def fail():
-        raise RuntimeError("reset failed")
+        raise RuntimeError("reccmp failed")
 
     async def scenario():
-        daemon.reset = fail  # type: ignore[method-assign]
+        daemon.run_reccmp = fail  # type: ignore[method-assign]
         start_current(daemon)
-        await run_reset(daemon)
+        await run_reccmp_worker(daemon)
         assert daemon.status is DaemonStatus.FAILED
         send(daemon, WatchEvent.BUILD_STALE)
         assert daemon.status is DaemonStatus.STALE
@@ -235,8 +236,7 @@ def test_code_change_after_reset_failure_is_stale(daemon: DaemonApp):
 def test_rerun_after_code_change_is_ready(daemon: DaemonApp):
     start_stale(daemon)
     daemon.rerun()
-    assert daemon.reset_requested.is_set()
-    daemon.reset_requested.clear()
+    finish_reccmp(daemon)
     assert daemon.status is DaemonStatus.READY
 
 
@@ -247,8 +247,7 @@ def test_rerun_after_partial_write_is_ready(daemon: DaemonApp):
     send(daemon, WatchEvent.ARTIFACT_CHANGED)
     assert daemon.status is DaemonStatus.STALE
     daemon.rerun()
-    assert daemon.reset_requested.is_set()
-    daemon.reset_requested.clear()
+    finish_reccmp(daemon)
     assert daemon.status is DaemonStatus.READY
 
 
@@ -265,24 +264,14 @@ def test_watcher_crash_is_a_failure(daemon: DaemonApp):
     assert daemon.error is not None and "watcher crashed" in daemon.error
 
 
-def test_config_failure_during_reset(daemon: DaemonApp):
-    """A config failure during a reset is still a failure after the reset finishes."""
+def test_config_failure_during_reccmp_run(daemon: DaemonApp):
+    """A config failure during a reccmp run is still a failure after the run finishes."""
+    start_current(daemon)
     daemon.watcher.error = "Traceback"
-    daemon.reset = lambda: daemon.handle_watch_event(  # type: ignore[method-assign]
-        WatchEvent.CONFIG_FAILED
+    daemon.run_reccmp = lambda: send(  # type: ignore[method-assign]
+        daemon, WatchEvent.CONFIG_FAILED
     )
 
-    async def scenario():
-        loop = asyncio.get_running_loop()
-        daemon.request_reset()
-        worker = asyncio.create_task(daemon.reset_worker())
-        await asyncio.sleep(0)
-        # The executor has one thread, so this waits for the reset.
-        await loop.run_in_executor(daemon.executor, lambda: None)
-        await asyncio.sleep(0)
-        worker.cancel()
-        await worker
-
-    asyncio.run(scenario())
+    asyncio.run(run_reccmp_worker(daemon))
     assert daemon.status is DaemonStatus.FAILED
     assert daemon.error == "Traceback"

@@ -1,4 +1,4 @@
-"""Tests for how the daemon responds to file watcher events."""
+"""Testing how the daemon responds to file watcher events."""
 
 import asyncio
 from pathlib import Path
@@ -57,8 +57,7 @@ def send(daemon: DaemonApp, *events: WatchEvent):
 
 
 def start_current(daemon: DaemonApp):
-    """CLAUDE SAYS: Brings the daemon to READY, so a test can show that its
-    events moved the daemon away from it."""
+    """Assert that the daemon came online with a newly recompiled build."""
     send(daemon, WatchEvent.BUILD_CURRENT)
     # CLAUDE SAYS: Stand in for the reset worker finishing.
     daemon.reset_requested.clear()
@@ -66,7 +65,7 @@ def start_current(daemon: DaemonApp):
 
 
 def start_stale(daemon: DaemonApp):
-    """CLAUDE SAYS: Brings the daemon from READY to stale by a code change."""
+    """Assert that the daemon came online with an out of date build."""
     start_current(daemon)
     send(daemon, WatchEvent.BUILD_STALE)
     assert daemon.status is DaemonStatus.STALE
@@ -86,7 +85,7 @@ def test_code_change_during_cooldown_drops_recompile(daemon: DaemonApp):
 
 
 def test_data_change_while_stale_is_dropped(daemon: DaemonApp):
-    """A data change is dropped while the build is stale."""
+    """Should ignore metadata changes while the build is stale."""
     start_stale(daemon)
     send(daemon, WatchEvent.DATA_CHANGED)
     assert daemon.status is DaemonStatus.STALE
@@ -94,7 +93,7 @@ def test_data_change_while_stale_is_dropped(daemon: DaemonApp):
 
 
 def test_data_change_during_cooldown_is_dropped(daemon: DaemonApp):
-    """A data change is dropped while a recompile is pending."""
+    """Should ignore metadata changes when we are waiting for a recompile."""
     start_current(daemon)
     send(daemon, WatchEvent.ARTIFACT_CHANGED, WatchEvent.DATA_CHANGED)
     assert daemon.status is DaemonStatus.STALE
@@ -102,7 +101,7 @@ def test_data_change_during_cooldown_is_dropped(daemon: DaemonApp):
 
 
 def test_config_failure_drops_other_events(daemon: DaemonApp):
-    """CLAUDE SAYS: After a config failure only a config change leaves the failed state."""
+    """Should not react to events while the target config is invalid."""
     send(
         daemon,
         WatchEvent.CONFIG_FAILED,

@@ -65,8 +65,6 @@ def write_project_yml(
 
 
 def make_watcher(disk: DiskTarget, source_root: str = "src") -> TargetWatcher:
-    """The ymls are written to disk first,
-    then loaded as the daemon would at start."""
     write_project_yml(disk, source_root)
     UserFile(targets={"ISLE": UserFileTarget(path=Path("../ISLE.EXE"))}).write_file(
         disk.csv.parent / RECCMP_USER_CONFIG
@@ -82,7 +80,7 @@ def rebuild(disk: DiskTarget):
 
 
 def test_artifacts_settle_to_recompile(disk: DiskTarget):
-    """Writing the exe and pdb then waiting out the cooldown is a recompile."""
+    """Should report a recompile after artifact files are stable."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -94,7 +92,7 @@ def test_artifacts_settle_to_recompile(disk: DiskTarget):
 
 
 def test_exe_only_is_not_a_recompile(disk: DiskTarget):
-    """Writing the exe without the pdb is not a recompile."""
+    """Should not report a recompile unless both EXE and PDB artifacts are updated."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -106,7 +104,8 @@ def test_exe_only_is_not_a_recompile(disk: DiskTarget):
 
 
 def test_recompile_split_across_timeouts(disk: DiskTarget):
-    """The exe and pdb count as a recompile even when written a cooldown apart."""
+    """Should report a recompile even when the compiler is slow. i.e. if the EXE and PDB are
+    both written over a prolonged time window with no code changes in between."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -121,7 +120,7 @@ def test_recompile_split_across_timeouts(disk: DiskTarget):
 
 
 def test_write_restarts_cooldown(disk: DiskTarget):
-    """A write during the cooldown starts it over."""
+    """Should not report a recompile while the artifact is being actively updated."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -136,7 +135,7 @@ def test_write_restarts_cooldown(disk: DiskTarget):
 
 
 def test_delete_aborts_cooldown(disk: DiskTarget):
-    """A delete during the cooldown cancels the recompile."""
+    """Should not report a recompile if one of the artifacts is deleted during the wait period."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -151,7 +150,8 @@ def test_delete_aborts_cooldown(disk: DiskTarget):
 
 
 def test_rewrite_after_delete_is_a_recompile(disk: DiskTarget):
-    """Rewriting a deleted exe completes the recompile."""
+    """Should report a recompile if the compiler deletes the artifact file first,
+    then recreates it in a later polling interval."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -167,8 +167,8 @@ def test_rewrite_after_delete_is_a_recompile(disk: DiskTarget):
 
 
 def test_relink_in_one_batch_is_a_recompile(disk: DiskTarget):
-    """CLAUDE SAYS: An exe deleted and rewritten in the same batch as the pdb write
-    is a recompile with no artifact delete."""
+    """Should report a recompile if the compiler deletes the artifact file and
+    recreates it in the same polling interval."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -181,8 +181,7 @@ def test_relink_in_one_batch_is_a_recompile(disk: DiskTarget):
 
 
 def test_artifact_written_before_code_change_is_not_a_recompile(disk: DiskTarget):
-    """CLAUDE SAYS: An exe written before a code change does not count toward
-    a recompile finished by a later pdb write."""
+    """Should not report a recompile if a code change appeared between artifact updates."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -198,8 +197,8 @@ def test_artifact_written_before_code_change_is_not_a_recompile(disk: DiskTarget
 
 
 def test_rebuild_in_code_change_batch_is_not_a_recompile(disk: DiskTarget):
-    """CLAUDE SAYS: A rebuild seen in the same batch as a code change is not
-    a recompile."""
+    """Should not report a recompile if a code change appeared in the same
+    polling interval as artifact updates."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -213,7 +212,7 @@ def test_rebuild_in_code_change_batch_is_not_a_recompile(disk: DiskTarget):
 
 
 def test_stale_at_startup_is_a_code_change(disk: DiskTarget):
-    """Code newer than the build when the watcher starts is a code change."""
+    """Should report staleness based on the mtime collected at startup."""
     disk.set_mtime(disk.exe, 1000)
     disk.set_mtime(disk.pdb, 1000)
     disk.set_mtime(disk.code, 2000)
@@ -225,8 +224,7 @@ def test_stale_at_startup_is_a_code_change(disk: DiskTarget):
 
 
 def test_build_running_at_startup_is_a_code_change(disk: DiskTarget):
-    """CLAUDE SAYS: Code newer than the pdb but older than the exe when the watcher
-    starts is a code change."""
+    """Should report staleness unless every artifact is newer than every code file."""
     disk.set_mtime(disk.pdb, 1000)
     disk.set_mtime(disk.code, 2000)
     disk.set_mtime(disk.exe, 3000)
@@ -238,7 +236,8 @@ def test_build_running_at_startup_is_a_code_change(disk: DiskTarget):
 
 
 def test_code_change_then_rebuild(disk: DiskTarget):
-    """A code edit followed by a rebuild is a code change and then a recompile."""
+    """Should report a code change followed by a recompile when
+    the events are in different polling snapshots."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -252,7 +251,7 @@ def test_code_change_then_rebuild(disk: DiskTarget):
 
 
 def test_data_change(disk: DiskTarget):
-    """Writing the csv of an up-to-date build is a data change."""
+    """Should report that metadata changed if the build is up to date."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -263,7 +262,7 @@ def test_data_change(disk: DiskTarget):
 
 
 def test_replaced_source_file_is_a_code_change(disk: DiskTarget):
-    """Replacing a source file listed in the project yml by rename is a code change."""
+    """Should report a code change even if the file is replaced instead of updated."""
     saved = disk.code.with_suffix(".tmp")
 
     async def scenario(events: Events):
@@ -276,7 +275,7 @@ def test_replaced_source_file_is_a_code_change(disk: DiskTarget):
 
 
 def test_yml_rewrite_with_same_config(disk: DiskTarget):
-    """Rewriting the build yml with the same content is not a config change."""
+    """Should not report a config change for a .yml update if the effective target does not change."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -288,7 +287,7 @@ def test_yml_rewrite_with_same_config(disk: DiskTarget):
 
 
 def test_changed_target_is_a_config_change(disk: DiskTarget):
-    """Pointing the build yml at a different exe is a config change."""
+    """Should report a config change if we change the path for a build artifact."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -300,7 +299,7 @@ def test_changed_target_is_a_config_change(disk: DiskTarget):
 
 
 def test_invalid_config_is_a_failure(disk: DiskTarget):
-    """A build yml that does not parse is a config failure."""
+    """Should report config failure if we cannot parse the reccmp-build.yml file."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -311,8 +310,7 @@ def test_invalid_config_is_a_failure(disk: DiskTarget):
 
 
 def test_ymls_broken_together_are_one_failure(disk: DiskTarget):
-    """CLAUDE SAYS: Breaking the build yml and the user yml in the same batch is
-    one config failure."""
+    """Should report only one config event if multiple YML files are altered in the same poll."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -325,7 +323,7 @@ def test_ymls_broken_together_are_one_failure(disk: DiskTarget):
 
 
 def test_fixed_config_is_a_config_change(disk: DiskTarget):
-    """Restoring a broken build yml to the same target is a config change."""
+    """Should report a config change when we correct an invalid YML file."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -338,29 +336,28 @@ def test_fixed_config_is_a_config_change(disk: DiskTarget):
 
 
 def test_code_change_during_config_failure_is_reported_after_fix(disk: DiskTarget):
-    """CLAUDE SAYS: Code edited while the config is broken is still a code change
-    once the config is fixed."""
+    """Should reassess staleness each time the target configuration changes.
+    In this case, we are recovering from a failed config change."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
         disk.write(build_yml_path(disk), INVALID_YML)
         assert await events.next() is WatchEvent.CONFIG_FAILED
         disk.write(disk.code, "changed")
-        # CLAUDE SAYS: The watcher still reports the edit during the failure.
-        # The server drops this event while the config is broken.
+        # Report the code change during the outage. The caller may drop it.
+        # We need to watch the same set of files to detect the .yml correction.
         assert await events.next() is WatchEvent.BUILD_STALE
         write_build_yml(disk)
         assert await events.next() is WatchEvent.CONFIG_CHANGED
-        # CLAUDE SAYS: This one comes from the rebuild check at the restart.
-        # It is the event that marks the build stale once the config is fixed.
+        # Report whether the build is stale or not after we reset.
         assert await events.next() is WatchEvent.BUILD_STALE
 
     run_scenario(make_watcher(disk).events(), scenario)
 
 
 def test_code_change_is_reported_again_after_config_only_change(disk: DiskTarget):
-    """CLAUDE SAYS: Code edited but not rebuilt is a code change again after a
-    config change that watches the same files."""
+    """Should reassess staleness each time the target configuration changes.
+    In this case, the file was updated but the dependent file list did not change."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -374,8 +371,8 @@ def test_code_change_is_reported_again_after_config_only_change(disk: DiskTarget
 
 
 def test_rebuild_during_config_failure_is_not_stale_after_fix(disk: DiskTarget):
-    """CLAUDE SAYS: Code edited and rebuilt while the config is broken is not a
-    code change once the config is fixed."""
+    """Should reassess staleness each time the target configuration changes.
+    In this case, we recompiled the artifacts while the config was invalid."""
 
     async def scenario(events: Events):
         assert await events.next() is WatchEvent.BUILD_CURRENT
@@ -394,8 +391,7 @@ def test_rebuild_during_config_failure_is_not_stale_after_fix(disk: DiskTarget):
 
 
 def test_restored_source_directory_is_a_code_change(disk: DiskTarget):
-    """CLAUDE SAYS: The code files of a deleted source directory are reported again
-    when it is restored."""
+    """Should react to code changes even if a directory is deleted and restored."""
     src = disk.code.parent
 
     async def scenario(events: Events):
@@ -410,7 +406,7 @@ def test_restored_source_directory_is_a_code_change(disk: DiskTarget):
 
 
 def test_config_change_watches_new_binaries(disk: DiskTarget):
-    """After the build yml names a new exe, writing that exe and the pdb is a recompile."""
+    """Should handle changing the build artifact path and recompiling."""
     new_exe = disk.exe.with_name("ISLE2.EXE")
 
     async def scenario(events: Events):
@@ -427,8 +423,34 @@ def test_config_change_watches_new_binaries(disk: DiskTarget):
     run_scenario(make_watcher(disk).events(), scenario)
 
 
+def test_config_change_stops_watching_old_sources(disk: DiskTarget):
+    """Should not react to changes to dependent files outside the target's watchlist."""
+    lib_code = disk.code.parent.parent / "lib" / "lego.cpp"
+    disk.mkdir(lib_code.parent)
+    disk.write(lib_code, "")
+    disk.set_mtime(lib_code, 1000)
+
+    async def scenario(events: Events):
+        assert await events.next() is WatchEvent.BUILD_CURRENT
+        disk.write(disk.code, "changed")
+        assert await events.next() is WatchEvent.BUILD_STALE
+        # Watch only the `lib` directory for code changes.
+        write_project_yml(disk, "lib")
+        assert await events.next() is WatchEvent.CONFIG_CHANGED
+        assert await events.next() is WatchEvent.BUILD_CURRENT
+        # No change reported for `src` dir.
+        disk.write(disk.code, "changed again")
+        assert await events.after(4 * ARTIFACT_DELAY_S) is None
+        disk.write(lib_code, "changed")
+        assert await events.next() is WatchEvent.BUILD_STALE
+
+    run_scenario(make_watcher(disk).events(), scenario)
+
+
 def test_rebuild_right_after_config_change_is_a_recompile(disk: DiskTarget):
-    """A rebuild written as soon as the config change is reported is not missed."""
+    """Should handle changing the build artifact path to a build that is already up to date.
+    We should then detect a subsequent recompile because we are watching the new path.
+    """
     new_exe = disk.exe.with_name("ISLE2.EXE")
     new_exe.write_text("built")
 
@@ -446,7 +468,7 @@ def test_rebuild_right_after_config_change_is_a_recompile(disk: DiskTarget):
 
 
 def test_other_build_files_are_not_reported(disk: DiskTarget):
-    """Writes to other files in the build directory are not reported."""
+    """Should not report file changes in the build directory if they are not artifacts."""
     ilk = disk.exe.with_suffix(".ILK")
 
     async def scenario(events: Events):

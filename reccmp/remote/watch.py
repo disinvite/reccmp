@@ -1,4 +1,4 @@
-"""Monitoring the status of files for a target."""
+"""Monitoring the dependent files for a target."""
 
 import asyncio
 import enum
@@ -33,7 +33,7 @@ class WatchEvent(enum.Enum):
 
 @dataclass
 class TargetFiles:
-    """Collect resolved paths of related files for a reccmp target."""
+    """Collect resolved paths of dependent files for a reccmp target."""
 
     artifacts: set[Path]
     ymls: set[Path]
@@ -63,8 +63,8 @@ FileSnapshot = dict[Path, tuple[int, int]]
 
 
 def scan_target(files: TargetFiles) -> FileSnapshot:
-    """CLAUDE SAYS: The mtime and size of each artifact, csv, yml, and code file
-    under the sources that exists. A missing source path contributes no files."""
+    """Take the stat() snapshot of all dependent files in a target.
+    Files and directories that do not exist are ignored."""
     snapshot: FileSnapshot = {}
     for path in (
         *files.artifacts,
@@ -81,14 +81,14 @@ def scan_target(files: TargetFiles) -> FileSnapshot:
 
 
 def changed_paths(old: FileSnapshot, new: FileSnapshot) -> set[Path]:
-    """CLAUDE SAYS: The paths added, removed, or with a new mtime or size."""
+    """Diff two file snapshots and report the paths that changed."""
     return {path for path in old.keys() | new.keys() if old.get(path) != new.get(path)}
 
 
 def all_artifacts_updated(
     files: TargetFiles, last_build: FileSnapshot, snapshot: FileSnapshot
 ) -> bool:
-    """CLAUDE SAYS: Whether the exe and pdb have both been written since last_build."""
+    """Have the exe and pdb artifacts both been written since the last_build snapshot?"""
     return all(
         path in snapshot and snapshot[path] != last_build.get(path)
         for path in files.artifacts
@@ -96,8 +96,7 @@ def all_artifacts_updated(
 
 
 def rebuild_required(files: TargetFiles, snapshot: FileSnapshot) -> bool:
-    """Whether the code changed while nothing was watching, judged by mtime."""
-    # A missing exe or pdb is older than every source file.
+    """Return True if any artifact does not exist or if any artifact is older (by mtime) than any code file."""
     if not files.artifacts <= snapshot.keys():
         return True
 
@@ -129,7 +128,7 @@ class TargetWatcher:
         return TargetFiles.from_target(self.project, self.target)
 
     def reload(self) -> WatchEvent | None:
-        """Returns None if the target is the same and the last load did not fail."""
+        """Return None if we load successfully and the effective target did not change."""
         assert self.project.build_config_path is not None
         try:
             project = RecCmpProject.from_directory(

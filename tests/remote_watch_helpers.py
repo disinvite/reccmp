@@ -1,3 +1,5 @@
+"""Helpers to support running the file watcher "scenarios" without blocking in real time."""
+
 import asyncio
 import contextlib
 import os
@@ -9,14 +11,8 @@ from reccmp.remote.watch import WatchEvent
 
 
 class FakeClockSelector(selectors.DefaultSelector):
-    """CLAUDE SAYS: A selector that never blocks and holds the fake clock.
-    When no callback is ready, it moves the clock forward to the loop's next timer."""
-
     # pylint: disable=too-many-ancestors
-
-    TIME_LIMIT = 600.0
-    """CLAUDE SAYS: Fake seconds a scenario may run before it counts as hung.
-    Only a timer that keeps rescheduling itself can run the clock this far."""
+    # DefaultSelector has many ancestors already, and this is one over the limit.
 
     def __init__(self):
         super().__init__()
@@ -25,16 +21,16 @@ class FakeClockSelector(selectors.DefaultSelector):
     def select(self, timeout=None):
         if timeout is None:
             raise RuntimeError("Scenario is waiting with nothing scheduled")
+
         self.now += timeout
-        if self.now > self.TIME_LIMIT:
+
+        if self.now > 600.0:
             raise RuntimeError("Scenario did not finish within the fake time limit")
+
         return super().select(0)
 
 
 class FakeClockLoop(asyncio.SelectorEventLoop):
-    """The timers fire in proper turn,
-    no real seconds pass or burn."""
-
     def __init__(self):
         self.clock = FakeClockSelector()
         super().__init__(self.clock)
@@ -43,8 +39,8 @@ class FakeClockLoop(asyncio.SelectorEventLoop):
         return self.clock.now
 
     def run_in_executor(self, _, func, *args):  # type: ignore[override]
-        """CLAUDE SAYS: Runs the function inline instead of on a thread, so the
-        fake clock cannot move on while it runs."""
+        """Any threads created by the scenario need to run inline
+        or else we will have to wait in real time for them to finish."""
         future = self.create_future()
         try:
             future.set_result(func(*args))
@@ -54,14 +50,16 @@ class FakeClockLoop(asyncio.SelectorEventLoop):
 
 
 class DiskTarget:
-    """Real files for a target, with mtimes set by hand."""
+    """Mini-abstraction for project-dependent paths to help tests read better."""
 
     def __init__(self, root: Path):
         self.exe = root / "build" / "ISLE.EXE"
         self.pdb = root / "build" / "ISLE.PDB"
         self.csv = root / "project" / "isle.csv"
         self.code = root / "project" / "src" / "isle.cpp"
-        # The code goes first, so the build starts up to date.
+
+        # Write the code first so the mtimes are set naturally for a
+        # project that was just compiled.
         for path in (self.code, self.csv, self.exe, self.pdb):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("")
@@ -86,31 +84,26 @@ class DiskTarget:
 
 
 class Events:
-    """CLAUDE SAYS: The watcher runs only while the scenario waits on it, starting
-    at the first next() or after(). A file change made between waits is seen
-    by the watcher's next scan."""
-
     def __init__(self, stream: AsyncGenerator[WatchEvent, None]):
         self.stream = stream
-        # CLAUDE SAYS: No request is made here, so the watcher does not start
-        # until the first next() or after(). Setup written before that point
-        # is in place for the watcher's first scan.
         self.pending: asyncio.Task[WatchEvent] | None = None
 
-    def request(self) -> asyncio.Task[WatchEvent]:
-        """CLAUDE SAYS: The request for the next event, made if none is in flight."""
+    def _request(self) -> asyncio.Task[WatchEvent]:
+        """Returns the next unhandled event from the watcher."""
         if self.pending is None:
             self.pending = asyncio.ensure_future(anext(self.stream))
+
         return self.pending
 
     async def next(self) -> WatchEvent:
-        event = await self.request()
+        """Block in fake time until the next watcher event appears."""
+        event = await self._request()
         self.pending = None
         return event
 
     async def after(self, seconds: float) -> WatchEvent | None:
-        """CLAUDE SAYS: The first event within the given fake seconds, or None."""
-        done, _ = await asyncio.wait({self.request()}, timeout=seconds)
+        """Fast forward by `seconds` and return the first event that occurred, if any."""
+        done, _ = await asyncio.wait({self._request()}, timeout=seconds)
         if not done:
             return None
         return await self.next()

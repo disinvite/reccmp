@@ -10,8 +10,7 @@ from reccmp.remote.watch import WatchEvent
 
 class FakeClockSelector(selectors.DefaultSelector):
     """CLAUDE SAYS: A selector that never blocks and holds the fake clock.
-    When no callback is ready, it first wakes the idle waiters; if there are
-    none, it moves the clock forward to the loop's next timer."""
+    When no callback is ready, it moves the clock forward to the loop's next timer."""
 
     # pylint: disable=too-many-ancestors
 
@@ -22,23 +21,13 @@ class FakeClockSelector(selectors.DefaultSelector):
     def __init__(self):
         super().__init__()
         self.now = 0.0
-        self.idle_waiters: list[asyncio.Future[None]] = []
 
     def select(self, timeout=None):
-        # CLAUDE SAYS: A nonzero timeout means no callback is ready to run.
-        if timeout != 0:
-            waiters, self.idle_waiters = self.idle_waiters, []
-            for waiter in waiters:
-                if not waiter.done():
-                    waiter.set_result(None)
-            if not waiters:
-                if timeout is None:
-                    raise RuntimeError("Scenario is waiting with nothing scheduled")
-                self.now += timeout
-                if self.now > self.TIME_LIMIT:
-                    raise RuntimeError(
-                        "Scenario did not finish within the fake time limit"
-                    )
+        if timeout is None:
+            raise RuntimeError("Scenario is waiting with nothing scheduled")
+        self.now += timeout
+        if self.now > self.TIME_LIMIT:
+            raise RuntimeError("Scenario did not finish within the fake time limit")
         return super().select(0)
 
 
@@ -49,12 +38,6 @@ class FakeClockLoop(asyncio.SelectorEventLoop):
     def __init__(self):
         self.clock = FakeClockSelector()
         super().__init__(self.clock)
-
-    async def idle(self):
-        """CLAUDE SAYS: Returns once no callback is ready."""
-        waiter = self.create_future()
-        self.clock.idle_waiters.append(waiter)
-        await waiter
 
     def time(self) -> float:
         return self.clock.now
@@ -103,43 +86,40 @@ class DiskTarget:
 
 
 class Events:
-    """The watcher always has a request for its next event in flight,
-    so the scenario's file changes land while the watches are running."""
+    """CLAUDE SAYS: The watcher runs only while the scenario waits on it, starting
+    at the first next() or after(). A file change made between waits is seen
+    by the watcher's next scan."""
 
     def __init__(self, stream: AsyncGenerator[WatchEvent, None]):
         self.stream = stream
-        self.pending = asyncio.create_task(anext(stream))
+        # CLAUDE SAYS: No request is made here, so the watcher does not start
+        # until the first next() or after(). Setup written before that point
+        # is in place for the watcher's first scan.
+        self.pending: asyncio.Task[WatchEvent] | None = None
 
-    async def ready(self):
-        # The fake clock moves on only once the loop is idle,
-        # so the watches are in place before the scenario goes on.
-        loop = asyncio.get_running_loop()
-        assert isinstance(loop, FakeClockLoop)
-        await loop.idle()
+    def request(self) -> asyncio.Task[WatchEvent]:
+        """CLAUDE SAYS: The request for the next event, made if none is in flight."""
+        if self.pending is None:
+            self.pending = asyncio.ensure_future(anext(self.stream))
+        return self.pending
 
     async def next(self) -> WatchEvent:
-        event = await self.pending
-        self.pending = asyncio.create_task(anext(self.stream))
-        await self.ready()
+        event = await self.request()
+        self.pending = None
         return event
 
-    async def quiet(self) -> bool:
-        """True if no event has arrived since the last next()."""
-        await self.ready()
-        return not self.pending.done()
-
     async def after(self, seconds: float) -> WatchEvent | None:
-        """CLAUDE SAYS: Waits the given fake seconds, then returns the first event
-        that arrived in that time, or None."""
-        await asyncio.sleep(seconds)
-        if await self.quiet():
+        """CLAUDE SAYS: The first event within the given fake seconds, or None."""
+        done, _ = await asyncio.wait({self.request()}, timeout=seconds)
+        if not done:
             return None
         return await self.next()
 
     async def close(self):
-        self.pending.cancel()
-        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
-            await self.pending
+        if self.pending is not None:
+            self.pending.cancel()
+            with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                await self.pending
 
 
 Scenario = Callable[[Events], Awaitable[None]]
@@ -152,7 +132,6 @@ def run_scenario(source: AsyncGenerator[WatchEvent, None], scenario: Scenario):
         async with contextlib.aclosing(source) as stream:
             events = Events(stream)
             try:
-                await events.ready()
                 await scenario(events)
             finally:
                 await events.close()

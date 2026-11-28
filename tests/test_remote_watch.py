@@ -454,5 +454,6 @@ def test_other_build_files_are_not_reported(disk: DiskTarget):
         disk.write(ilk, "changed")
         disk.unlink(disk.pdb)
         assert await events.next() is WatchEvent.ARTIFACT_CHANGED
+        assert await events.after(4 * ARTIFACT_DELAY_S) is None
 
     run_scenario(make_watcher(disk).events(), scenario)

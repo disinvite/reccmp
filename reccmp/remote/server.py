@@ -100,10 +100,10 @@ class DaemonApp:
             return DaemonStatus.FAILED
         if self.resetting or self.reset_requested.is_set():
             return DaemonStatus.BUILDING
-        if self.reset_error is not None:
-            return DaemonStatus.FAILED
         if self.build in (BuildState.STALE, BuildState.PENDING):
             return DaemonStatus.STALE
+        if self.reset_error is not None:
+            return DaemonStatus.FAILED
         return DaemonStatus.READY
 
     @property

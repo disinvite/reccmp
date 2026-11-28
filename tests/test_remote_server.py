@@ -56,8 +56,25 @@ def send(daemon: DaemonApp, *events: WatchEvent):
         daemon.handle_watch_event(event)
 
 
+def start_current(daemon: DaemonApp):
+    """CLAUDE SAYS: Brings the daemon to READY, so a test can show that its
+    events moved the daemon away from it."""
+    send(daemon, WatchEvent.BUILD_CURRENT)
+    # CLAUDE SAYS: Stand in for the reset worker finishing.
+    daemon.reset_requested.clear()
+    assert daemon.status is DaemonStatus.READY
+
+
+def start_stale(daemon: DaemonApp):
+    """CLAUDE SAYS: Brings the daemon from READY to stale by a code change."""
+    start_current(daemon)
+    send(daemon, WatchEvent.BUILD_STALE)
+    assert daemon.status is DaemonStatus.STALE
+
+
 def test_code_change_during_cooldown_drops_recompile(daemon: DaemonApp):
     """A code change after the artifacts are written makes the recompile out of date."""
+    start_current(daemon)
     send(
         daemon,
         WatchEvent.ARTIFACT_CHANGED,
@@ -70,13 +87,15 @@ def test_code_change_during_cooldown_drops_recompile(daemon: DaemonApp):
 
 def test_data_change_while_stale_is_dropped(daemon: DaemonApp):
     """A data change is dropped while the build is stale."""
-    send(daemon, WatchEvent.BUILD_STALE, WatchEvent.DATA_CHANGED)
+    start_stale(daemon)
+    send(daemon, WatchEvent.DATA_CHANGED)
     assert daemon.status is DaemonStatus.STALE
     assert not daemon.reset_requested.is_set()
 
 
 def test_data_change_during_cooldown_is_dropped(daemon: DaemonApp):
     """A data change is dropped while a recompile is pending."""
+    start_current(daemon)
     send(daemon, WatchEvent.ARTIFACT_CHANGED, WatchEvent.DATA_CHANGED)
     assert daemon.status is DaemonStatus.STALE
     assert not daemon.reset_requested.is_set()
@@ -114,11 +133,13 @@ def test_config_change_takes_staleness_from_restart(daemon: DaemonApp):
 
 def test_artifact_write_makes_results_stale(daemon: DaemonApp):
     """Results are stale while the exe and pdb are being written."""
+    start_current(daemon)
     daemon.handle_watch_event(WatchEvent.ARTIFACT_CHANGED)
     assert daemon.status is DaemonStatus.STALE
 
 
 def test_code_change_makes_results_stale(daemon: DaemonApp):
+    start_current(daemon)
     daemon.handle_watch_event(WatchEvent.BUILD_STALE)
     assert daemon.status is DaemonStatus.STALE
     assert not daemon.reset_requested.is_set()
@@ -141,6 +162,7 @@ def test_data_change_resets(daemon: DaemonApp):
 def test_config_change_waits_for_the_build_state(daemon: DaemonApp):
     """CLAUDE SAYS: A config change does not reset until the watcher reports
     the build as current."""
+    start_current(daemon)
     daemon.handle_watch_event(WatchEvent.CONFIG_CHANGED)
     assert daemon.status is DaemonStatus.STALE
     assert not daemon.reset_requested.is_set()
@@ -181,6 +203,7 @@ def test_reset_failure_until_next_reset(daemon: DaemonApp):
 
     async def scenario():
         daemon.reset = fail  # type: ignore[method-assign]
+        start_current(daemon)
         await run_reset(daemon)
         assert daemon.status is DaemonStatus.FAILED
         assert daemon.error is not None and "reset failed" in daemon.error
@@ -192,8 +215,26 @@ def test_reset_failure_until_next_reset(daemon: DaemonApp):
     asyncio.run(scenario())
 
 
+def test_code_change_after_reset_failure_is_stale(daemon: DaemonApp):
+    """CLAUDE SAYS: A code change after a failed reset makes the results stale,
+    because the recompile will reset again."""
+
+    def fail():
+        raise RuntimeError("reset failed")
+
+    async def scenario():
+        daemon.reset = fail  # type: ignore[method-assign]
+        start_current(daemon)
+        await run_reset(daemon)
+        assert daemon.status is DaemonStatus.FAILED
+        send(daemon, WatchEvent.BUILD_STALE)
+        assert daemon.status is DaemonStatus.STALE
+
+    asyncio.run(scenario())
+
+
 def test_rerun_after_code_change_is_ready(daemon: DaemonApp):
-    send(daemon, WatchEvent.BUILD_CURRENT, WatchEvent.BUILD_STALE)
+    start_stale(daemon)
     daemon.rerun()
     assert daemon.reset_requested.is_set()
     daemon.reset_requested.clear()
@@ -203,7 +244,9 @@ def test_rerun_after_code_change_is_ready(daemon: DaemonApp):
 def test_rerun_after_partial_write_is_ready(daemon: DaemonApp):
     """CLAUDE SAYS: A rerun gives results for an exe and pdb that never
     settled into a recompile."""
-    send(daemon, WatchEvent.BUILD_CURRENT, WatchEvent.ARTIFACT_CHANGED)
+    start_current(daemon)
+    send(daemon, WatchEvent.ARTIFACT_CHANGED)
+    assert daemon.status is DaemonStatus.STALE
     daemon.rerun()
     assert daemon.reset_requested.is_set()
     daemon.reset_requested.clear()

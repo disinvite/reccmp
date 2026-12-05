@@ -51,16 +51,33 @@ jobs:
   integration:
     name: ${{ matrix.platform.name }} ${{ matrix.target }}
     runs-on: ${{ matrix.platform.os }}
+    container: ${{ matrix.platform.container }}
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
         platform:
-          - { name: 'Windows', os: 'windows-latest' }
-          - { name: 'Linux',   os: 'ubuntu-latest' }
+          - { name: 'Windows', os: 'windows-latest', container: '' }
+          - { name: 'Linux',   os: 'ubuntu-latest',  container: 'scottyhardy/docker-wine' }
         target: [LEGO1, ISLE, CONFIG]
 
     steps:
+
+    - name: Show container environment
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        cat /etc/os-release
+        whoami
+        python3 --version || true
+        wine --version
+
+    - name: Install curl
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends curl
 
     - uses: actions/checkout@v7
 
@@ -72,14 +89,6 @@ jobs:
       shell: bash
       run: |
         pip install .
-
-    - name: Install wine
-      if: runner.os == 'Linux'
-      shell: bash
-      run: |
-        sudo dpkg --add-architecture i386
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends wine wine32:i386
 
     - name: Restore isle
       uses: actions/download-artifact@v8

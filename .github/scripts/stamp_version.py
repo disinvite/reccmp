@@ -30,6 +30,11 @@ def main():
     PYPROJECT.write_text(
         text.replace(old_line, f'version = "{new}"\n'), encoding="utf-8", newline="\n"
     )
+
+    written = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
+    if written != new:
+        raise SystemExit(f"Expected version {new} in pyproject.toml, found {written}")
+
     print(new)
 
 

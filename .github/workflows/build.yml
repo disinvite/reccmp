@@ -5,8 +5,19 @@ on:
 
 jobs:
   build:
-    name: Build sdist and wheel
-    runs-on: ubuntu-latest
+    name: ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          # CLAUDE SAYS: With --sdist, maturin builds the wheel from the sdist. This confirms that the sdist is complete.
+          - { name: 'Linux-X64',   os: 'ubuntu-latest',  target: 'x86_64',  args: '--sdist' }
+          - { name: 'Windows-X64', os: 'windows-latest', target: 'x64',     args: '' }
+          - { name: 'macOS-ARM64', os: 'macos-latest',   target: 'aarch64', args: '' }
+          - { name: 'macOS-X64',   os: 'macos-latest',   target: 'x86_64',  args: '' }
+
     steps:
       - uses: actions/checkout@v7
 
@@ -16,11 +27,15 @@ jobs:
 
       - run: python .github/scripts/stamp_version.py
 
-      - run: |
-          pip install build
-          python -m build
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: ${{ matrix.platform.target }}
+          manylinux: auto
+          args: --release --locked --out dist ${{ matrix.platform.args }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
+          name: dist-${{ matrix.platform.name }}
           path: ./dist
+          if-no-files-found: error

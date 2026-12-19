@@ -30,7 +30,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          pattern: dist-*
+          merge-multiple: true
           path: ./dist
 
       - name: Publish package distributions to PyPI

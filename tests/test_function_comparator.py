@@ -105,10 +105,12 @@ def add_line_annotation(
 
 
 def orig_lines(diff: RawDiffOutput) -> list[tuple[int, str]]:
+    """CLAUDE SAYS: (address, text) for each orig instruction in the diff."""
     return list(zip(diff.orig_addrs, diff.orig_text))
 
 
 def recomp_lines(diff: RawDiffOutput) -> list[tuple[int, str]]:
+    """CLAUDE SAYS: (address, text) for each recomp instruction in the diff."""
     return list(zip(diff.recomp_addrs, diff.recomp_text))
 
 

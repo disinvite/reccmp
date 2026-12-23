@@ -343,11 +343,11 @@ class Compare:
             )
             orig_size = 4 * (orig_size // 4)
 
-        orig_table = self.orig_bin.read(match.orig_addr, orig_size)
-        recomp_table = self.recomp_bin.read(match.recomp_addr, recomp_size)
+        orig_raw = self.orig_bin.read(match.orig_addr, orig_size)
+        recomp_raw = self.recomp_bin.read(match.recomp_addr, recomp_size)
 
-        orig_addrs = [t for (t,) in struct.iter_unpack("<L", orig_table)]
-        recomp_addrs = [t for (t,) in struct.iter_unpack("<L", recomp_table)]
+        orig_addrs = [t for (t,) in struct.iter_unpack("<L", orig_raw)]
+        recomp_addrs = [t for (t,) in struct.iter_unpack("<L", recomp_raw)]
 
         # Trailing null entries on the recomp side are alignment padding, not
         # virtual functions missing from orig, so drop them. Non-null entries
@@ -426,6 +426,9 @@ class Compare:
                 recomp_text=recomp_text,
             ),
             match_ratio=ratio,
+            orig_size=len(orig_raw),
+            # CLAUDE SAYS: Do not include the alignment padding we removed.
+            recomp_size=len(recomp_addrs) * 4,
         )
 
     def _compare_entity(self, ent: ReccmpEntity) -> ReccmpReportEntity | None:
@@ -462,6 +465,18 @@ class Compare:
             is_stub=ent.get("stub", False) if ent.matched else False,
             is_library=ent.get("library", False),
             rdiff=result.diff,
+            # CLAUDE SAYS: Use the number of bytes compared. Fall back to the stored size
+            # for entity types that are not compared.
+            orig_size=(
+                result.orig_size
+                if result.orig_size is not None
+                else ent.size(ImageId.ORIG)
+            ),
+            recomp_size=(
+                result.recomp_size
+                if result.recomp_size is not None
+                else ent.size(ImageId.RECOMP)
+            ),
         )
 
     ## Public API

@@ -110,3 +110,27 @@ test('Addr display choice is independent', async ({ page }) => {
   await expect(diffRows[0].getByRole('radio', { name: 'Both' })).toBeChecked();
   await expect(diffRows[1].getByRole('radio', { name: 'None' })).toBeChecked();
 });
+
+test('Long function shows separate groups', async ({ page }) => {
+  const diffRow = await getDiffRow(page, 'LongFunction');
+
+  // CLAUDE SAYS: Ten equal instructions before and after each change.
+  const slugs = diffRow.locator('.diffslug');
+  await expect(slugs).toHaveCount(2);
+  await expect(slugs.nth(0)).toHaveText('@@ -0x401300,14 +0x501300,14 @@');
+  await expect(slugs.nth(1)).toHaveText('@@ -0x40132e,14 +0x50132e,14 @@');
+
+  await expect(diffRow).toContainText('+changed 3');
+  await expect(diffRow).toContainText('-inst 56');
+  await expect(diffRow.getByRole('cell', { name: 'inst 13', exact: true })).toHaveCount(1);
+  await expect(diffRow.getByRole('cell', { name: 'inst 46', exact: true })).toHaveCount(1);
+
+  // CLAUDE SAYS: Instructions between the groups are not shown.
+  await expect(diffRow.getByRole('cell', { name: 'inst 14', exact: true })).toHaveCount(0);
+  await expect(diffRow.getByRole('cell', { name: 'inst 30', exact: true })).toHaveCount(0);
+});
+
+test('Diff group without orig instructions', async ({ page }) => {
+  const diffRow = await getDiffRow(page, 'NoOrigInstructions');
+  await expect(diffRow.locator('.diffslug')).toHaveText('@@ -0,0 +0x501400,2 @@');
+});

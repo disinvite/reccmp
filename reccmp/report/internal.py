@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import datetime
 from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator
@@ -36,13 +37,19 @@ class ReccmpReportEntity:
     is_stub: bool = False
     is_library: bool = False
     rdiff: RawDiffOutput | None = None
+    """CLAUDE SAYS: Complete when created by the compare core.
+    May not include all instruction text if imported from a version 2 report."""
 
-    # Legacy field for importing version 1 files (aggregate).
+    # Legacy field for importing version 1 files.
     udiff: CombinedDiffOutput | None = None
 
     recomp_addr_varies: bool = False
-    """True if this entity had no fixed recomp address across the
-    samples combined by reccmp-aggregate."""
+    """CLAUDE SAYS: True if this entity was imported from a version 1 aggregate report
+    where the recomp address was "various"."""
+
+    orig_size: int | None = None
+    recomp_size: int | None = None
+    """CLAUDE SAYS: Size of the entity in each image, if known."""
 
     def is_matched(self) -> bool:
         return self.recomp_addr is not None or self.recomp_addr_varies
@@ -72,7 +79,11 @@ class ReccmpStatusReport:
     """Using orig addr as the key."""
 
     from_version: int | None
-    """Only set during deserialize. (Not used yet)"""
+    """Only set during deserialize."""
+
+    is_aggregate: bool = False
+    """CLAUDE SAYS: True if this report was created by combining samples with reccmp-aggregate.
+    The recomp address of every matched entity is zero."""
 
     function_count: int = 0
     """Function count used to determine progress percentage and other statistics.
@@ -144,8 +155,13 @@ class ReccmpStatusReport:
 
 
 def report_function_alignment(report: ReccmpStatusReport) -> int:
-    """Report the count of all (non-contiguous) functions where
-    the address is the same in both binaries."""
+    """CLAUDE SAYS: Report the count of all (non-contiguous) functions where
+    the address is the same in both binaries.
+    Not meaningful for an aggregate report because its recomp addresses are all zero.
+    """
+    if report.is_aggregate:
+        return 0
+
     count = 0
     for ent in report.entities.values():
         if ent.is_function() and ent.orig_addr == ent.recomp_addr:
@@ -200,16 +216,36 @@ def _accuracy_sort_key(entity: ReccmpReportEntity) -> float:
     return entity.accuracy
 
 
+def _clear_recomp_addr(entity: ReccmpReportEntity) -> None:
+    """CLAUDE SAYS: Set the recomp address of a matched entity to zero.
+    The recomp addresses in the diff become offsets from the start of the entity."""
+    if not entity.is_matched():
+        return
+
+    if entity.recomp_addr is not None and entity.rdiff is not None:
+        entity.rdiff = dataclasses.replace(
+            entity.rdiff,
+            recomp_addrs=[
+                addr - entity.recomp_addr for addr in entity.rdiff.recomp_addrs
+            ],
+        )
+
+    entity.recomp_addr = 0
+    entity.recomp_addr_varies = False
+
+
 def combine_reports(samples: list[ReccmpStatusReport]) -> ReccmpStatusReport:
-    """Combines the sample reports into a single report.
+    """CLAUDE SAYS: Combines the sample reports into a single report.
     The current strategy is to use the entity with the highest
-    accuracy score from any report."""
+    accuracy score from any report.
+    The recomp address varies between samples, so it is zero for each matched entity."""
     assert len(samples) > 0
 
     if not all(samples[0].has_same_source(s) for s in samples):
         raise ReccmpReportSameSourceError
 
     output = ReccmpStatusReport(filename=samples[0].filename)
+    output.is_aggregate = True
 
     # Use the highest function total across all samples.
     # Some functions may have been inlined in some reports.
@@ -227,13 +263,10 @@ def combine_reports(samples: list[ReccmpStatusReport]) -> ReccmpStatusReport:
         # Our aggregate accuracy score is the highest from any report.
         e_list.sort(key=_accuracy_sort_key, reverse=True)
 
-        output.entities[addr] = e_list[0]
-
-        # Keep the recomp_addr if it is the same across all samples.
-        # i.e. to detect where function alignment ends
-        if not all(e_list[0].recomp_addr == e.recomp_addr for e in e_list):
-            output.entities[addr].recomp_addr = None
-            output.entities[addr].recomp_addr_varies = True
+        # CLAUDE SAYS: Copy so that clearing the recomp address does not change the sample.
+        entity = dataclasses.replace(e_list[0])
+        _clear_recomp_addr(entity)
+        output.entities[addr] = entity
 
     # Recalculate the count against the functions we actually have.
     # This may be higher than the count from any one sample.

@@ -14,8 +14,8 @@ def get_grouped_opcodes(
     Taken from the Python 3.12 standard library, `difflib.py`, published under PSF license, GPL compatible.
     """
 
-    if not codes:
-        codes = [("equal", 0, 1, 0, 1)]
+    # CLAUDE SAYS: Copy the list so the fixup below does not modify the caller's opcodes.
+    codes = list(codes) if codes else [("equal", 0, 1, 0, 1)]
     # Fixup leading and trailing groups if they show no changes.
     if codes[0][0] == "equal":
         tag, i1, i2, j1, j2 = codes[0]

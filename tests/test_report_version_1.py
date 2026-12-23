@@ -9,6 +9,7 @@ from reccmp.report import (
     ReccmpStatusReport,
     ReccmpReportEntity,
     ReccmpReportDeserializeError,
+    combine_reports,
     deserialize_reccmp_report,
     serialize_reccmp_report,
 )
@@ -250,7 +251,7 @@ def test_deserialize_function_count_higher_than_count():
 def test_serialize_empty():
     filename = "test.exe"
     report = ReccmpStatusReport(filename=filename)
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
 
     assert obj["file"] == filename
     assert obj["format"] == 1
@@ -275,7 +276,7 @@ def test_serialize_address():
         recomp_addr=addr,
     )
 
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
     [entity] = obj["data"]
 
     assert entity["address"] == "0x40a000"
@@ -296,7 +297,7 @@ def test_serialize_address_and_dict_key_out_of_sync():
     )
 
     with pytest.raises(AssertionError):
-        json.loads(serialize_reccmp_report(report))
+        json.loads(serialize_reccmp_report(report, version=1))
 
 
 def test_serialize_prefer_existing_udiff():
@@ -312,7 +313,7 @@ def test_serialize_prefer_existing_udiff():
         udiff=sample_udiff(),
     )
 
-    text = serialize_reccmp_report(report, diff_included=True)
+    text = serialize_reccmp_report(report, diff_included=True, version=1)
     obj = json.loads(text)
     [entity] = obj["data"]
 
@@ -332,7 +333,7 @@ def test_serialize_excludes_defaults():
         recomp_addr=0x100,
     )
 
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
     [entity] = obj["data"]
 
     assert entity["address"] == "0x100"
@@ -351,7 +352,7 @@ def test_serialize_existing_timestamp():
     then = datetime(2000, 1, 1)
     report = ReccmpStatusReport(filename="test.exe", timestamp=then)
 
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
     assert obj["timestamp"] == then.timestamp()
 
     # Should not change the in-memory report
@@ -370,7 +371,7 @@ def test_serialize_updates_function_count():
     )
     assert report.function_count == 0
 
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
 
     assert report.function_count == 1
     assert obj["function_count"] == 1
@@ -388,7 +389,7 @@ def test_serialize_recomp_addr_varies():
         recomp_addr_varies=True,
     )
 
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
     [entity] = obj["data"]
     assert entity["recomp"] == "various"
 
@@ -403,8 +404,27 @@ def test_serialize_omits_unmatched_entities():
         type=EntityType.FUNCTION,
     )
 
-    obj = json.loads(serialize_reccmp_report(report))
+    obj = json.loads(serialize_reccmp_report(report, version=1))
     assert not obj["data"]
 
     # The unmatched entity is still counted for the function total.
     assert obj["function_count"] == 1
+
+
+def test_aggregate_version_1():
+    """CLAUDE SAYS: Can combine version 1 reports. An entity with a "various"
+    recomp address is still matched in the aggregate."""
+    samples = [
+        deserialize_reccmp_report(
+            create_json(
+                [
+                    create_entity(address=orig, recomp=recomp, matching=accuracy)
+                    for orig in ("0x100", "0x108", "0x200")
+                ]
+            )
+        )
+        for recomp, accuracy in (("0x500", 0.5), ("various", 0.75))
+    ]
+    report = combine_reports(samples)
+    assert [e.accuracy for e in report.entities.values()] == [0.75] * 3
+    assert [e.recomp_addr for e in report.entities.values()] == [0, 0, 0]

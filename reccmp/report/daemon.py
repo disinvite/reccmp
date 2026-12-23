@@ -20,6 +20,8 @@ class JSONDaemonEntity:
     type: EntityType
     # Optional fields
     recomp: int | None = None
+    size: int | None = None
+    recomp_size: int | None = None
     stub: bool = False
     library: bool = False
     effective: bool = False
@@ -52,6 +54,8 @@ def serialize_daemon_report(
             name=e.name,
             matching=e.accuracy,
             recomp=e.recomp_addr,
+            size=e.orig_size,
+            recomp_size=e.recomp_size,
             stub=e.is_stub,
             library=e.is_library,
             effective=e.is_effective_match,
@@ -93,6 +97,8 @@ def deserialize_daemon_report(json_str: str | bytes) -> ReccmpStatusReport:
             accuracy=e.matching,
             type=e.type,
             recomp_addr=e.recomp,
+            orig_size=e.size,
+            recomp_size=e.recomp_size,
             is_stub=e.stub,
             is_library=e.library,
             is_effective_match=e.effective,

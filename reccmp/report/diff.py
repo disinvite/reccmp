@@ -6,11 +6,62 @@ from reccmp.difflib import DiffOpcode, get_grouped_opcodes
 
 @dataclasses.dataclass
 class RawDiffOutput:
+    """CLAUDE SAYS: The diff of an entity's instructions in the orig and recomp images.
+
+    The opcodes and the address of every instruction on both sides are always present,
+    so the full structure (the "skeleton") of the entity is known. Each `*_text` list
+    has the same length as the matching `*_addrs` list.
+
+    For vtables, the address of each row is the address of the vtable slot.
+
+    The diff starts complete, with the text of every instruction (`context` is None).
+    `trim_context` creates an incomplete copy: the text is an empty string for each instruction
+    that would not appear in a unified diff with `context` lines of context.
+    The left-out text cannot be restored.
+    - `context` None: every instruction has its text.
+    - `context` n: text is present for each non-equal instruction and for up to `n`
+      equal instructions before and after each change. Any unified diff with `n`
+      or fewer context lines can be created from this object.
+    """
+
     codes: list[DiffOpcode] = dataclasses.field(default_factory=list)
     orig_addrs: list[int] = dataclasses.field(default_factory=list)
     recomp_addrs: list[int] = dataclasses.field(default_factory=list)
     orig_text: list[str] = dataclasses.field(default_factory=list)
     recomp_text: list[str] = dataclasses.field(default_factory=list)
+    context: int | None = None
+
+    @property
+    def is_complete(self) -> bool:
+        """CLAUDE SAYS: True if the text for every instruction is included."""
+        return self.context is None
+
+
+def trim_context(diff: RawDiffOutput, context: int) -> RawDiffOutput:
+    """CLAUDE SAYS: Return a copy of the diff with only the text that would appear in a unified diff
+    with `context` equal instructions around each change. The addresses and opcodes are kept.
+    This cannot be undone. If the diff is already trimmed to fewer lines, it is returned as-is.
+    """
+    if diff.context is not None and diff.context <= context:
+        return diff
+
+    orig_text = [""] * len(diff.orig_text)
+    recomp_text = [""] * len(diff.recomp_text)
+
+    for group in get_grouped_opcodes(diff.codes, n=context):
+        for _, i1, i2, j1, j2 in group:
+            orig_text[i1:i2] = diff.orig_text[i1:i2]
+            recomp_text[j1:j2] = diff.recomp_text[j1:j2]
+
+    return dataclasses.replace(
+        diff,
+        codes=list(diff.codes),
+        orig_addrs=list(diff.orig_addrs),
+        recomp_addrs=list(diff.recomp_addrs),
+        orig_text=orig_text,
+        recomp_text=recomp_text,
+        context=context,
+    )
 
 
 @dataclasses.dataclass
@@ -18,6 +69,9 @@ class EntityCompareResult:
     diff: RawDiffOutput = dataclasses.field(default_factory=RawDiffOutput)
     is_effective_match: bool = False
     match_ratio: float = 0.0
+    orig_size: int | None = None
+    recomp_size: int | None = None
+    """CLAUDE SAYS: Number of bytes compared in each image. Does not include vtable alignment padding."""
 
 
 class MatchingOrMismatchingBlock(TypedDict):

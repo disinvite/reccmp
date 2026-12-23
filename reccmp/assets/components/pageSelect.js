@@ -1,5 +1,6 @@
 /** @import { ColumnNames, ReccmpReportEntity, ReccmpInternalState } from '../types' */
 
+import { formatAddress } from '../diff';
 import { ReccmpRegisterEvent, ReccmpSetPageEvent } from '../events';
 import { getMatchPercentText } from './listingTable';
 
@@ -49,6 +50,12 @@ function pageHeadings(pages, sortCol) {
     if (sortCol === 'matching') {
       start = getMatchPercentText(first);
       end = getMatchPercentText(last);
+    } else if (sortCol === 'address') {
+      start = formatAddress(first.address);
+      end = formatAddress(last.address);
+    } else if (sortCol === 'recomp') {
+      start = first.recomp !== undefined ? formatAddress(first.recomp) : '';
+      end = last.recomp !== undefined ? formatAddress(last.recomp) : '';
     }
 
     return [index, stringTruncate(start), stringTruncate(end)];

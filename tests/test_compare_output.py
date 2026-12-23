@@ -3,9 +3,7 @@
 from unittest.mock import Mock
 from reccmp.compare import Compare
 from reccmp.compare.db import EntityDb
-from reccmp.report.diff import (
-    CombinedDiffOutput,
-)
+from reccmp.report.diff import CombinedDiffOutput, raw_diff_to_udiff
 from reccmp.report import (
     ReccmpStatusReport,
     ReccmpReportEntity,
@@ -37,9 +35,11 @@ def to_report(compare: Compare) -> ReccmpStatusReport:
 
 
 def get_udiff(entity: ReccmpReportEntity) -> CombinedDiffOutput | None:
-    """This is here for mypy type coercion and to protect against
-    changes to the ReccmpStatusReport structure."""
-    return entity.udiff
+    """CLAUDE SAYS: Create the unified diff for display, if the report includes a diff for this entity."""
+    if entity.rdiff is None:
+        return None
+
+    return raw_diff_to_udiff(entity.rdiff, grouped=entity.type != EntityType.VTABLE)
 
 
 def test_empty():
@@ -330,7 +330,7 @@ def test_compare_function_diff_context():
     # There are exactly two diff groups.
     # (assumed default n=10 context lines for difflib.SequenceMatcher)
     assert len(udiff) == 2
-    [group0, group1] = udiff
+    group0, group1 = udiff[0], udiff[1]
 
     # The first group begins with this diff:
     assert group0[1][0] == {
@@ -462,7 +462,7 @@ def test_aggregate_workflow():
     entity = report.entities[0]
 
     # The function matches, it has no diff data.
-    assert entity.udiff is None
+    assert entity.rdiff is None
     assert entity.rdiff is None
 
     # We should be able to serialize with and without diff data.
@@ -679,6 +679,11 @@ def test_compare_vtable_recomp_trailing_padding():
     # The padding is ignored, so the two tables match.
     assert e.accuracy == 1.0
 
+    # CLAUDE SAYS: The padding is not part of the size. (Version 1 reports do not have sizes.)
+    entity = compare.to_report(filename=compare.target_id).entities[base_addr + 4]
+    assert entity.orig_size == 4
+    assert entity.recomp_size == 4
+
     udiff = get_udiff(e)
     assert udiff is not None
     assert udiff == [
@@ -687,3 +692,45 @@ def test_compare_vtable_recomp_trailing_padding():
             [{"both": [("0x400004", "(0x400000 / 0x400000)  :  func0", "0x400004")]}],
         )
     ]
+
+
+def test_function_compared_size():
+    """CLAUDE SAYS: The report has the size of each image's code that we compared,
+    even if the size is known in only one image."""
+    addr = 0x1000
+    orig_bin = RawImage.from_memory(b"\x90\x90\xc3\xcc", base_addr=addr)
+    recomp_bin = RawImage.from_memory(b"\x90\x90\xc3\xcc", base_addr=addr)
+    pdb = Mock(spec=CvdumpAnalysis)
+    compare = Compare(orig_bin, recomp_bin, pdb, "HELLO")
+
+    with get_db(compare).batch() as batch:
+        batch.set(ImageId.RECOMP, addr, type=EntityType.FUNCTION, size=3)
+        batch.match(addr, addr)
+
+    report = compare.to_report(filename=compare.target_id)
+    entity = report.entities[addr]
+    assert entity.recomp_size == 3
+    # CLAUDE SAYS: Not stored in the database, but we read 3 bytes from orig to compare.
+    assert entity.orig_size == 3
+
+    # CLAUDE SAYS: Kept in a version 2 report.
+    new = deserialize_reccmp_report(serialize_reccmp_report(report))
+    assert new.entities[addr].orig_size == 3
+    assert new.entities[addr].recomp_size == 3
+
+
+def test_vtable_compared_size():
+    """CLAUDE SAYS: The report has the size of each vtable that we compared."""
+    addr = 0x1000
+    orig_bin = RawImage.from_memory(b"\x00" * 8, base_addr=addr)
+    recomp_bin = RawImage.from_memory(b"\x00" * 8, base_addr=addr)
+    pdb = Mock(spec=CvdumpAnalysis)
+    compare = Compare(orig_bin, recomp_bin, pdb, "HELLO")
+
+    with get_db(compare).batch() as batch:
+        batch.set(ImageId.RECOMP, addr, type=EntityType.VTABLE, name="Hello", size=8)
+        batch.match(addr, addr)
+
+    entity = compare.to_report(filename=compare.target_id).entities[addr]
+    assert entity.orig_size == 8
+    assert entity.recomp_size == 8

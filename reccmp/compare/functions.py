@@ -181,9 +181,12 @@ class FunctionComparator:
             orig_combined, recomp_combined, line_annotations
         )
 
-        return self._compare_function_assembly(
+        result = self._compare_function_assembly(
             orig_combined, recomp_combined, line_pins
         )
+        result.orig_size = len(orig_raw)
+        result.recomp_size = len(recomp_raw)
+        return result
 
     @staticmethod
     def _print_recomp_instruction(

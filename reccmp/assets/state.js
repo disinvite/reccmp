@@ -1,13 +1,12 @@
 /**
  * @import {
  *   ColumnNames,
- *   DiffFragBoth,
- *   DiffFragSingle,
- *   MatchingOrMismatchingBlock,
  *   ReccmpReportEntity,
  *   ReccmpInternalState,
  * } from "./types"
  */
+
+import { diffTextIncludes, formatAddress } from './diff';
 
 // reccmp-pack-begin
 /**
@@ -52,8 +51,9 @@ function createSortFunction({ sortCol, sortDesc }) {
    * @returns {number}
    */
   return (rowA, rowB) => {
-    const valA = sortCol === 'matching' ? getRowSortValue(rowA) : rowA[sortCol];
-    const valB = sortCol === 'matching' ? getRowSortValue(rowB) : rowB[sortCol];
+    // CLAUDE SAYS: An entity without a recomp address sorts before any address.
+    const valA = sortCol === 'matching' ? getRowSortValue(rowA) : (rowA[sortCol] ?? -1);
+    const valB = sortCol === 'matching' ? getRowSortValue(rowB) : (rowB[sortCol] ?? -1);
 
     if (valA > valB) {
       return sortDesc ? -1 : 1;
@@ -82,7 +82,7 @@ function createFilterFunction({ hidePerfect, hideStub, query, filterType }) {
    */
   return (row) => {
     // Destructuring sets defaults for optional values from this object.
-    const { effective = false, stub = false, diff = '', name, address, matching } = row;
+    const { effective = false, stub = false, name, address, matching } = row;
 
     if (hidePerfect && (effective || matching >= 1)) {
       return false;
@@ -98,36 +98,11 @@ function createFilterFunction({ hidePerfect, hideStub, query, filterType }) {
 
     // Name/addr search
     if (filterType === 1) {
-      return address.includes(queryNormalized) || name.toLowerCase().includes(queryNormalized);
+      return formatAddress(address).includes(queryNormalized) || name.toLowerCase().includes(queryNormalized);
     }
 
-    // no diff for review.
-    if (diff === '') {
-      return false;
-    }
-
-    /**
-     * special matcher for combined diff
-     * @type {(frag: DiffFragBoth | DiffFragSingle) => boolean}
-     */
-    const anyLineMatch = (frag) => frag[1].toLowerCase().trim().includes(queryNormalized);
-
-    // Flatten all diff groups for the search
-    const diffs = diff.flatMap(([_slug, subgroups]) => subgroups);
-    for (const subgroup of diffs) {
-      const { both = [], orig = [], recomp = [] } = subgroup;
-
-      // If search includes context
-      if (filterType === 2 && both.some(anyLineMatch)) {
-        return true;
-      }
-
-      if (orig.some(anyLineMatch) || recomp.some(anyLineMatch)) {
-        return true;
-      }
-    }
-
-    return false;
+    // CLAUDE SAYS: Search disassembly. Type 2 includes equal (context) instructions.
+    return diffTextIncludes(row, queryNormalized, filterType === 2);
   };
 }
 
@@ -185,7 +160,7 @@ class ReccmpState {
       showRecomp: false,
 
       // Rows with detail row (keyed by address)
-      expanded: {},
+      expanded: new Set(),
 
       // Paging. Numbers are 0-based. Display components add 1 to both for
       currentPage: [],
@@ -296,12 +271,12 @@ class ReccmpState {
     this.updateResults();
   }
 
-  /** @param {string} addr */
+  /** @param {number} addr CLAUDE SAYS: Orig address */
   toggleExpanded(addr) {
-    if (addr in this.state.expanded) {
-      delete this.state.expanded[addr];
+    if (this.state.expanded.has(addr)) {
+      this.state.expanded.delete(addr);
     } else {
-      this.state.expanded[addr] = true;
+      this.state.expanded.add(addr);
     }
   }
 }

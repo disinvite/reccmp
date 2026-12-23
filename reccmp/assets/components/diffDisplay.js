@@ -1,15 +1,8 @@
 /**
- * @import {
- *   DiffFragBoth,
- *   DiffFragSingle,
- *   ReccmpReportEntity,
- *   ColumnNames,
- *   MatchingOrMismatchingBlock
- * } from "../types"
- *
+ * @import { MatchingOrMismatchingBlock, ReccmpReportEntity } from "../types"
  */
 
-import { getDataByAddr } from '../globals';
+import { formatAddress, getDisplayGroups } from '../diff';
 
 // reccmp-pack-begin
 
@@ -19,12 +12,12 @@ function formatAsm(entries) {
   const output = [];
 
   /**
-   * @param {string} text
+   * @param {number | null} addr
    * @returns {HTMLTableCellElement}
    */
-  const createTh = (text) => {
+  const createTh = (addr) => {
     const th = document.createElement('th');
-    th.innerText = text;
+    th.innerText = addr === null ? '' : formatAddress(addr);
     return th;
   };
 
@@ -59,7 +52,7 @@ function formatAsm(entries) {
       ...orig.map(([addr, line]) => {
         const tr = document.createElement('tr');
         tr.appendChild(createTh(addr));
-        tr.appendChild(createTh(''));
+        tr.appendChild(createTh(null));
         tr.appendChild(createTd(`-${line}`, 'diffneg'));
         return tr;
       }),
@@ -68,7 +61,7 @@ function formatAsm(entries) {
     output.push(
       ...recomp.map(([addr, line]) => {
         const tr = document.createElement('tr');
-        tr.appendChild(createTh(''));
+        tr.appendChild(createTh(null));
         tr.appendChild(createTh(addr));
         tr.appendChild(createTd(`+${line}`, 'diffpos'));
         return tr;
@@ -146,8 +139,14 @@ class DiffDisplayOptions extends window.HTMLElement {
 class DiffDisplay extends window.HTMLElement {
   static observedAttributes = ['data-option'];
 
+  /**
+   * CLAUDE SAYS: Set this before adding the element to the page.
+   * @type {ReccmpReportEntity | null}
+   */
+  entity = null;
+
   connectedCallback() {
-    if (this.querySelector('diff-display-options') !== null) {
+    if (this.entity === null || this.querySelector('diff-display-options') !== null) {
       return;
     }
 
@@ -159,7 +158,6 @@ class DiffDisplay extends window.HTMLElement {
     this.appendChild(optControl);
 
     const div = document.createElement('div');
-    const obj = getDataByAddr(this.address);
 
     /**
      * @param {string} text
@@ -172,7 +170,7 @@ class DiffDisplay extends window.HTMLElement {
       return div;
     };
 
-    const groups = obj.diff ?? [];
+    const groups = getDisplayGroups(this.entity);
     groups.forEach(([slug, subgroups]) => {
       const secondTable = document.createElement('table');
       secondTable.classList.add('diffTable');
@@ -195,14 +193,6 @@ class DiffDisplay extends window.HTMLElement {
     });
 
     this.appendChild(div);
-  }
-
-  get address() {
-    return this.getAttribute('data-address') ?? ''; // required?
-  }
-
-  set address(value) {
-    this.setAttribute('data-address', value);
   }
 
   get option() {

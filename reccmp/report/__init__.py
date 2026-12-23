@@ -38,13 +38,16 @@ def deserialize_reccmp_report(json_str: str) -> ReccmpStatusReport:
 def serialize_reccmp_report(
     report: ReccmpStatusReport,
     diff_included: bool = False,
-    version: int = 1,
+    version: int = 2,
 ) -> str:
-    """Create a JSON string for the report so it can be written to a file."""
+    """CLAUDE SAYS: Create a JSON string for the report so it can be written to a file.
+    `version` is 1 or 2. Our tools always write version 2."""
     obj: JSONReportVersion1 | JSONReportVersion2
     if version == 2:
         obj = _serialize_version_2(report, diff_included=diff_included)
-    else:
+    elif version == 1:
         obj = _serialize_version_1(report, diff_included=diff_included)
+    else:
+        raise ValueError(f"Unknown report version: {version}")
 
     return obj.model_dump_json(exclude_defaults=True)

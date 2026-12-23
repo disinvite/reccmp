@@ -106,6 +106,7 @@ def write_html_report(
     # so that any dependencies required by a particular file have already been resolved.
     js_files = [
         "globals.js",
+        "diff.js",
         "events.js",
         "state.js",
         "provider.js",

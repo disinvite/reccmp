@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 def write_report_file(output_file: Path, report: ReccmpStatusReport):
     """Convert the status report to JSON and write to a file."""
-    json_str = serialize_reccmp_report(report)
+    json_str = serialize_reccmp_report(report, diff_included=True)
 
     with open(output_file, "w+", encoding="utf-8") as f:
         f.write(json_str)
@@ -44,6 +44,11 @@ def deserialize_sample_files(paths: list[Path]) -> list[ReccmpStatusReport]:
             try:
                 report = load_report_file(path)
                 samples.append(report)
+                if report.from_version == 1:
+                    logger.warning(
+                        "'%s' is a version 1 report. Its diffs will not be included in the aggregate.",
+                        path,
+                    )
             except ReccmpReportDeserializeError:
                 logger.warning("Skipping '%s' due to import error", path)
         elif not path.exists():

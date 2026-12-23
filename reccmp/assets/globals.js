@@ -7,25 +7,6 @@ const [{ data: global_reccmp_data, ...global_reccmp_metadata }] = [
   /* RECCMP_REPORT_JSON */
 ];
 
-// Unwrap array of functions into a dictionary with address as the key.
-const dataDict = Object.fromEntries(
-  global_reccmp_data.map(
-    /**
-     * @param {ReccmpReportEntity} row
-     * @returns {[string, ReccmpReportEntity]}
-     */
-    (row) => [row.address, row],
-  ),
-);
-
-/**
- * @param {string} addr
- * @returns {ReccmpReportEntity}
- */
-function getDataByAddr(addr) {
-  return dataDict[addr];
-}
-
 // Must match the EntityType enum in reccmp/types.py.
 /** @enum {number} */
 const EntityType = {
@@ -46,12 +27,11 @@ const EntityType = {
 };
 
 /**
- * Entities without a type (from older reports) are considered functions.
  * @param {ReccmpReportEntity} row
  * @returns {boolean}
  */
 function isFunction(row) {
-  return row.type === undefined || row.type === EntityType.FUNCTION || row.type === EntityType.VTORDISP;
+  return row.type === EntityType.FUNCTION || row.type === EntityType.VTORDISP;
 }
 
 /**
@@ -93,4 +73,4 @@ const global_reccmp_progress = getProgressCounters();
 
 // reccmp-pack-end
 
-export { getDataByAddr, global_reccmp_data, global_reccmp_metadata, global_reccmp_progress };
+export { EntityType, global_reccmp_data, global_reccmp_metadata, global_reccmp_progress };

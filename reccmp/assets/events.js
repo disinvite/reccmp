@@ -121,7 +121,7 @@ class ReccmpPageSizeEvent extends Event {
 class ReccmpToggleExpandedEvent extends Event {
   /** @readonly */
   static eventName = 'toggleExpanded';
-  /** @param {string} value */
+  /** @param {number} value CLAUDE SAYS: Orig address */
   constructor(value) {
     super(ReccmpToggleExpandedEvent.eventName, { bubbles: true, composed: true });
     this.value = value;

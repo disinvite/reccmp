@@ -118,3 +118,24 @@ def test_args_samples_from_file(tmp_path):
 
     # Get base filename from these pathlib.Path objects
     assert [path.name for path in args.samples] == files
+
+
+def test_aggregate_writes_version_2(tmp_path):
+    """CLAUDE SAYS: Aggregate output uses the version 2 format, even if the samples use version 1."""
+    # pylint: disable=import-outside-toplevel
+    import json
+    from reccmp.report import combine_reports, deserialize_reccmp_report
+    from reccmp.tools.aggregate import write_report_file
+
+    entity = {"address": "0x1000", "name": "test", "matching": 0.5, "recomp": "0x2000"}
+    sample = deserialize_reccmp_report(
+        json.dumps(
+            {"file": "test.exe", "format": 1, "timestamp": 0.0, "data": [entity]}
+        )
+    )
+
+    output = tmp_path / "out.json"
+    write_report_file(output, combine_reports([sample]))
+    data = json.loads(output.read_text())
+    assert data["format"] == 2
+    assert data["aggregate"] is True

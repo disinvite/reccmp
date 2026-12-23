@@ -6,7 +6,9 @@ from reccmp.report import (
     ReccmpReportEntity,
     combine_reports,
     ReccmpReportSameSourceError,
+    report_function_alignment,
 )
+from reccmp.report.diff import RawDiffOutput
 from reccmp.types import EntityType
 
 
@@ -144,22 +146,58 @@ def test_same_source():
 
 
 def test_aggregate_recomp_addr():
-    """We combine the entity data based on the orig addr because this will not change.
-    The recomp addr may vary a lot. If it is the same in all samples, use the value.
-    Otherwise use a placeholder value."""
-    x = create_report([(100, 0.8), (200, 0.2)])
-    y = create_report([(100, 0.2), (200, 0.8)])
-    # These recomp addrs match:
-    x.entities[100].recomp_addr = 500
-    y.entities[100].recomp_addr = 500
-    # Y report has no addr for this
-    x.entities[200].recomp_addr = 600
+    """CLAUDE SAYS: The recomp addr varies between samples, so the aggregate uses zero
+    for each matched entity."""
+    x = create_report([(0x1000, 0.8), (0x2000, 0.2), (0x3000, 0.5)])
+    y = create_report([(0x1000, 0.2), (0x2000, 0.8)])
+    x.entities[0x1000].recomp_addr = 0x5000
+    y.entities[0x1000].recomp_addr = 0x9000
+    x.entities[0x2000].recomp_addr = 0x5100
+    y.entities[0x2000].recomp_addr = 0x9100
 
     combined = combine_reports([x, y])
-    assert combined.entities[100].recomp_addr == 500
-    assert combined.entities[200].recomp_addr != 600
-    assert combined.entities[200].recomp_addr is None
-    assert combined.entities[200].recomp_addr_varies
+    assert combined.is_aggregate
+    assert combined.entities[0x1000].recomp_addr == 0
+    assert combined.entities[0x2000].recomp_addr == 0
+
+    # CLAUDE SAYS: Unmatched in every sample
+    assert combined.entities[0x3000].recomp_addr is None
+    assert not combined.entities[0x3000].is_matched()
+
+    # CLAUDE SAYS: The samples are not changed.
+    assert x.entities[0x1000].recomp_addr == 0x5000
+    assert not x.is_aggregate
+
+
+def test_aggregate_recomp_addr_diff():
+    """CLAUDE SAYS: The recomp addresses in the diff are offsets from the start of the entity."""
+    x = create_report([(0x1000, 0.5)])
+    x.entities[0x1000].recomp_addr = 0x5000
+    x.entities[0x1000].rdiff = RawDiffOutput(
+        orig_addrs=[0x1000, 0x1001], recomp_addrs=[0x5000, 0x5003]
+    )
+    y = create_report([(0x1000, 0.1)])
+
+    combined = combine_reports([x, y])
+    rdiff = combined.entities[0x1000].rdiff
+    assert rdiff is not None
+    assert rdiff.recomp_addrs == [0, 3]
+    assert rdiff.orig_addrs == [0x1000, 0x1001]
+
+    # CLAUDE SAYS: The sample's diff is not changed.
+    assert x.entities[0x1000].rdiff.recomp_addrs == [0x5000, 0x5003]
+
+
+def test_aggregate_no_alignment():
+    """CLAUDE SAYS: Function alignment is not calculated for an aggregate report."""
+    x = create_report([(100, 0.5)])
+    x.entities[100].recomp_addr = 100
+    y = create_report([(100, 0.5)])
+    assert report_function_alignment(x) == 1
+
+    combined = combine_reports([x, y])
+    combined.entities[100].recomp_addr = 100
+    assert report_function_alignment(combined) == 0
 
 
 ####  Entity filtering  ####

@@ -1,6 +1,6 @@
 from pathlib import Path
 from reccmp.report.diff import RawDiffOutput
-from reccmp.report import ReccmpReportEntity, ReccmpStatusReport
+from reccmp.report import ReccmpReportEntity, ReccmpStatusReport, combine_reports
 from reccmp.difflib import SequenceMatcher
 from reccmp.types import EntityType
 from reccmp.utils import write_html_report
@@ -90,8 +90,28 @@ def diff_rows() -> list[ReccmpReportEntity]:
     ]
 
 
+def long_function_diff() -> RawDiffOutput:
+    """CLAUDE SAYS: 60 one-byte instructions with changes near the start and end.
+    The diff display should show two separate groups."""
+    orig = [f"inst {i}" for i in range(60)]
+    recomp = list(orig)
+    recomp[3] = "changed 3"
+    recomp[56] = "changed 56"
+    return make_diff(
+        [(0x401300 + i, text) for i, text in enumerate(orig)],
+        [(0x501300 + i, text) for i, text in enumerate(recomp)],
+    )
+
+
 def diff_display() -> list[ReccmpReportEntity]:
     return [
+        function("LongFunction", 0x401300, 0.9, rdiff=long_function_diff()),
+        function(
+            "NoOrigInstructions",
+            0x401400,
+            0.0,
+            rdiff=make_diff([], [(0x501400, "nop"), (0x501401, "ret")]),
+        ),
         function(
             "IsleApp::SetupVideoFlags",
             0x401000,
@@ -203,6 +223,17 @@ def pagination() -> list[ReccmpReportEntity]:
     ]
 
 
+def aggregate_report() -> ReccmpStatusReport:
+    """CLAUDE SAYS: Combine two reports where the function has a different recomp address in each."""
+    samples = []
+    for recomp_addr in (0x501000, 0x502000):
+        report = ReccmpStatusReport(filename="isle.exe")
+        report.add_match(function("Test", 0x401000, 0.5, recomp_addr=recomp_addr))
+        samples.append(report)
+
+    return combine_reports(samples)
+
+
 SCENARIOS = {
     "diffRows": diff_rows,
     "diffDisplay": diff_display,
@@ -227,6 +258,10 @@ def main():
         html_path = output_dir / f"{name}.html"
         write_html_report(str(html_path), report)
         print(html_path)
+
+    html_path = output_dir / "aggregate.html"
+    write_html_report(str(html_path), aggregate_report())
+    print(html_path)
 
 
 if __name__ == "__main__":

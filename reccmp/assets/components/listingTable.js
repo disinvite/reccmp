@@ -1,17 +1,13 @@
+import { countDiffBlocks, formatAddress } from '../diff';
 import { ReccmpRegisterEvent, ReccmpSortColEvent, ReccmpTableEvent, ReccmpToggleExpandedEvent } from '../events';
 
+/** @import { DiffDisplay } from './diffDisplay' */
 /** @import { ColumnNames, ReccmpReportEntity, ReccmpInternalState } from '../types' */
 
 // reccmp-pack-begin
 /** @param {ReccmpReportEntity} row */
 function countDiffs(row) {
-  const { diff = '' } = row;
-  if (diff === '') {
-    return '';
-  }
-
-  const diffs = diff.flatMap(([_slug, subgroups]) => subgroups);
-  const diffLength = diffs.filter((d) => !('both' in d)).length;
+  const diffLength = countDiffBlocks(row);
   const diffWord = diffLength === 1 ? 'diff' : 'diffs';
   return diffLength === 0 ? '' : `${diffLength} ${diffWord}`;
 }
@@ -40,18 +36,18 @@ function getMatchPercentText(row) {
 function createDiffRow(obj, showRecomp) {
   let contents;
 
-  // If "diff" is undefined or empty, that means
-  // there are no diffs for this entity. (GH #201)
-  const { diff = [], matching = 0.0 } = obj;
+  // CLAUDE SAYS: If "diff" is undefined, there is no diff for this entity. (GH #201)
+  const { diff, matching = 0.0 } = obj;
 
-  if (diff.length === 0) {
+  if (diff === undefined) {
     contents = document.createElement('div');
     contents.className = 'no-diff';
     contents.textContent = matching === 1.0 ? 'Identical function - no diff' : 'No diff available';
   } else {
-    contents = document.createElement('diff-display');
-    contents.dataset.option = '1';
-    contents.dataset.address = obj.address;
+    const display = /** @type {DiffDisplay} */ (document.createElement('diff-display'));
+    display.option = '1';
+    display.entity = obj;
+    contents = display;
   }
 
   const td = document.createElement('td');
@@ -59,7 +55,7 @@ function createDiffRow(obj, showRecomp) {
   td.append(contents);
 
   const tr = document.createElement('tr');
-  tr.dataset.diff = obj.address;
+  tr.dataset.diff = String(obj.address);
   tr.append(td);
   return tr;
 }
@@ -91,15 +87,17 @@ function createFuncRow(obj, showRecomp) {
   };
 
   const cols = {
-    address: createColumn('address', true, obj.address),
-    ...(showRecomp && { recomp: createColumn('recomp', true, obj.recomp) }),
+    address: createColumn('address', true, formatAddress(obj.address)),
+    ...(showRecomp && {
+      recomp: createColumn('recomp', true, obj.recomp !== undefined ? formatAddress(obj.recomp) : ''),
+    }),
     name: createColumn('name', false, obj.name),
     diffs: createColumn('diffs', false, countDiffs(obj)),
     matching: createColumn('matching', false, getMatchPercentText(obj)),
   };
 
   const tr = document.createElement('tr');
-  tr.dataset.address = obj.address;
+  tr.dataset.address = String(obj.address);
   tr.append(...Object.values(cols));
   return tr;
 }
@@ -166,7 +164,7 @@ class ListingTable extends window.HTMLElement {
     // Create rows for this page.
     for (const obj of currentPage) {
       rows.push(createFuncRow(obj, showRecomp));
-      if (obj.address in expanded) {
+      if (expanded.has(obj.address)) {
         rows.push(createDiffRow(obj, showRecomp));
       }
     }
@@ -196,7 +194,7 @@ class ListingTable extends window.HTMLElement {
       // This is added or removed without replacing the entire <tbody>.
       const cell = /** @type {HTMLTableCellElement} */ (row.querySelector('td[data-col="name"]'));
       cell.addEventListener('click', () => {
-        this.dispatchEvent(new ReccmpToggleExpandedEvent(row.dataset.address ?? ''));
+        this.dispatchEvent(new ReccmpToggleExpandedEvent(Number(row.dataset.address)));
       });
     });
   }
@@ -214,7 +212,7 @@ class ListingTable extends window.HTMLElement {
 
       const existing = /** @type {HTMLTableRowElement} */ (tbody.querySelector(`tr[data-diff="${address}"]`));
       const isExpanded = existing !== null;
-      const shouldExpand = address in expanded;
+      const shouldExpand = expanded.has(address);
 
       if (!isExpanded && shouldExpand) {
         // Insert the diff row after the parent func row.

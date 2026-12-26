@@ -10,14 +10,12 @@ import {
   ReccmpSetPageEvent,
   ReccmpShowRecompEvent,
   ReccmpSortColEvent,
-  ReccmpTableEvent,
   ReccmpToggleExpandedEvent,
 } from './events';
 
 declare global {
   interface HTMLElementEventMap {
     [ReccmpRegisterEvent.eventName]: ReccmpRegisterEvent;
-    [ReccmpTableEvent.eventName]: ReccmpTableEvent;
     [ReccmpSetPageEvent.eventName]: ReccmpSetPageEvent;
     [ReccmpQueryEvent.eventName]: ReccmpQueryEvent;
     [ReccmpFilterTypeEvent.eventName]: ReccmpFilterTypeEvent;

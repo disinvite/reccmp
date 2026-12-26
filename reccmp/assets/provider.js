@@ -12,7 +12,6 @@ import {
   ReccmpSetPageEvent,
   ReccmpShowRecompEvent,
   ReccmpSortColEvent,
-  ReccmpTableEvent,
   ReccmpToggleExpandedEvent,
 } from './events';
 import { global_reccmp_data } from './globals';
@@ -25,22 +24,18 @@ class ReccmpProvider extends window.HTMLElement {
     super();
     /** @type {ReccmpState} */
     this.reccmp = new ReccmpState(global_reccmp_data);
-    /** @type {InternalStateCallback[]} */
-    this.listeners = [];
-    /** @type {InternalStateCallback[]} */
-    this.tables = [];
+    /**
+     * Callback and unsubscribe functions for connected components.
+     * @type {Map<InternalStateCallback, () => void>}
+     */
+    this.listeners = new Map();
 
-    this.addEventListener(ReccmpRegisterEvent.eventName, (evt) => {
-      evt.stopImmediatePropagation();
-      this.listeners.push(evt.callback);
-      // Call the listener immediately after registering.
-      // This populates the component with data.
-      evt.callback(this.reccmp.state);
-    });
-
-    this.addEventListener(ReccmpTableEvent.eventName, (evt) => {
-      evt.stopImmediatePropagation();
-      this.tables.push(evt.callback);
+    this.addEventListener(ReccmpRegisterEvent.eventName, ({ callback }) => {
+      const unsubscribe = () => {
+        this.listeners.delete(callback);
+      };
+      this.listeners.set(callback, unsubscribe);
+      callback(this.reccmp.state, unsubscribe);
     });
 
     this.addEventListener(ReccmpHidePerfectEvent.eventName, (evt) => {
@@ -95,18 +90,19 @@ class ReccmpProvider extends window.HTMLElement {
 
     this.addEventListener(ReccmpToggleExpandedEvent.eventName, (evt) => {
       this.reccmp.toggleExpanded(evt.value);
-      for (const fn of this.tables) {
-        fn(this.reccmp.state);
-      }
+      this.callListeners();
     });
   }
 
   callListeners() {
-    for (const fn of this.listeners) {
-      fn(this.reccmp.state);
+    for (const [callback, unsubscribe] of this.listeners) {
+      callback(this.reccmp.state, unsubscribe);
     }
   }
 }
 
+window.customElements.define('reccmp-provider', ReccmpProvider);
+
 // reccmp-pack-end
+
 export { ReccmpProvider };

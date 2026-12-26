@@ -214,6 +214,9 @@ class DiffDisplay extends window.HTMLElement {
   }
 }
 
+window.customElements.define('diff-display-options', DiffDisplayOptions);
+window.customElements.define('diff-display', DiffDisplay);
+
 // reccmp-pack-end
 
 export { DiffDisplay, DiffDisplayOptions };

@@ -12,16 +12,6 @@ class ReccmpRegisterEvent extends Event {
   }
 }
 
-class ReccmpTableEvent extends Event {
-  /** @readonly */
-  static eventName = 'reccmp-table';
-  /** @param {InternalStateCallback} callback */
-  constructor(callback) {
-    super(ReccmpTableEvent.eventName, { bubbles: true, composed: true });
-    this.callback = callback;
-  }
-}
-
 class ReccmpSetPageEvent extends Event {
   /** @readonly */
   static eventName = 'setPage';
@@ -142,6 +132,5 @@ export {
   ReccmpSetPageEvent,
   ReccmpShowRecompEvent,
   ReccmpSortColEvent,
-  ReccmpTableEvent,
   ReccmpToggleExpandedEvent,
 };

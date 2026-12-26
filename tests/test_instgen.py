@@ -1,7 +1,7 @@
 import pytest
-from reccmp._native import SectionKind, disassemble
+from reccmp._native import SectionType, disassemble
 
-Section = tuple[SectionKind, list[tuple[int, str]]]
+Section = tuple[SectionType, list[tuple[int, str]]]
 
 
 def get_sections(data: bytes, start: int, is_32bit: bool = True) -> list[Section]:
@@ -48,11 +48,11 @@ def test_score_notify():
     # Did we get everything?
     assert len(sections) == 3
     types_only = tuple(kind for kind, _ in sections)
-    assert types_only == (SectionKind.CODE, SectionKind.ADDR_TAB, SectionKind.DATA_TAB)
+    assert types_only == (SectionType.CODE, SectionType.ADDR_TAB, SectionType.DATA_TAB)
 
     # CODE section stopped at correct place?
     kind, rows = sections[0]
-    assert kind == SectionKind.CODE
+    assert kind == SectionType.CODE
     last_inst_address = rows[-1][0]
 
     assert last_inst_address == 0x100014D2
@@ -85,11 +85,11 @@ def test_smack_case():
     and continue disassembling at the proper address following the data."""
     sections = get_sections(SMACK_CASE, 0x1000)
     assert len(sections) == 3
-    assert sections[0][0] == sections[2][0] == SectionKind.CODE
+    assert sections[0][0] == sections[2][0] == SectionType.CODE
 
     # Make sure we captured the instruction immediately after
     kind, rows = sections[2]
-    assert kind == SectionKind.CODE
+    assert kind == SectionType.CODE
     first_inst_mnemonic = rows[0][1].split()[0]
     assert first_inst_mnemonic == "mov"
 
@@ -118,9 +118,9 @@ def test_jump_table_before_its_jump():
     )
     sections = get_sections(code, 0x100CDB64)
     assert [kind for kind, _ in sections] == [
-        SectionKind.CODE,
-        SectionKind.ADDR_TAB,
-        SectionKind.CODE,
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.CODE,
     ]
     assert [addr for addr, _ in sections[1][1]] == [
         0x100CDB70,
@@ -151,11 +151,11 @@ def test_beta_case():
     # We have to detect this and switch sections correctly or we will only
     # get 1 section.
     assert len(sections) == 3
-    assert sections[0][0] == sections[2][0] == SectionKind.CODE
+    assert sections[0][0] == sections[2][0] == SectionType.CODE
 
     # Make sure we captured the instruction immediately after
     kind, rows = sections[2]
-    assert kind == SectionKind.CODE
+    assert kind == SectionType.CODE
     first_inst_mnemonic = rows[0][1].split()[0]
     assert first_inst_mnemonic == "mov"
 
@@ -309,9 +309,9 @@ def test_movzx_data_table():
     sections = get_sections(REPORT_SAVE_LOAD_EXCEPTION, 0x451D73)
     assert len(sections) == 3
     assert [kind for kind, _ in sections] == [
-        SectionKind.CODE,
-        SectionKind.ADDR_TAB,
-        SectionKind.DATA_TAB,
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.DATA_TAB,
     ]
 
 
@@ -349,11 +349,11 @@ def test_jump_table_contains_its_own_stop():
     In the memcpy example, there are two tables with this pattern."""
     sections = get_sections(MSVC4_MEMCPY, 0x458090)
     assert [kind for kind, _ in sections] == [
-        SectionKind.CODE,
-        SectionKind.ADDR_TAB,
-        SectionKind.CODE,
-        SectionKind.ADDR_TAB,
-        SectionKind.CODE,
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.CODE,
     ]
     # CLAUDE SAYS: `format` writes each destination as an offset from the function start.
     assert sections[1][1] == [
@@ -380,9 +380,9 @@ def test_16bit_jump_table_high_offset():
     code = b"\x2e\xff\xa7\x05\x80" b"\x09\x80\x0a\x80" b"\xc3\xc3"
     sections = get_sections(code, 0x1234_8000, is_32bit=False)
     assert [kind for kind, _ in sections] == [
-        SectionKind.CODE,
-        SectionKind.ADDR_TAB,
-        SectionKind.CODE,
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.CODE,
     ]
     assert [addr for addr, _ in sections[1][1]] == [0x1234_8005, 0x1234_8007]
 
@@ -394,7 +394,7 @@ def test_16bit_jump_without_cs_is_not_a_table():
     """
     code = b"\xff\xa7\x06\x01" b"\x90\x90\x90\xc3"
     sections = get_sections(code, 0x1234_0100, is_32bit=False)
-    assert [kind for kind, _ in sections] == [SectionKind.CODE]
+    assert [kind for kind, _ in sections] == [SectionType.CODE]
     assert len(sections[0][1]) == 5
 
 
@@ -406,7 +406,7 @@ def test_16bit_data_table():
     """
     code = b"\x2e\x8a\x87\x06\x01" b"\xc3" b"\x00\x01\x02"
     sections = get_sections(code, 0x1234_0100, is_32bit=False)
-    assert [kind for kind, _ in sections] == [SectionKind.CODE, SectionKind.DATA_TAB]
+    assert [kind for kind, _ in sections] == [SectionType.CODE, SectionType.DATA_TAB]
     assert [addr for addr, _ in sections[1][1]] == [
         0x1234_0106,
         0x1234_0107,
@@ -430,5 +430,5 @@ def test_jump_table_ends_at_entry_outside_function():
         b"\xcc\xcc\xcc\xcc"
     )
     sections = get_sections(code, 0x1000)
-    assert [kind for kind, _ in sections] == [SectionKind.CODE, SectionKind.ADDR_TAB]
+    assert [kind for kind, _ in sections] == [SectionType.CODE, SectionType.ADDR_TAB]
     assert sections[1][1] == [(0x100A, "dd start + 0x7"), (0x100E, "dd start + 0x8")]

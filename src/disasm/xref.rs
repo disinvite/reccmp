@@ -3,7 +3,7 @@
 use iced_x86::{Instruction, Mnemonic};
 use pyo3::prelude::*;
 
-use super::function::{Function, SectionKind};
+use super::function::{Function, SectionType};
 use super::operand::is_direct_jump;
 use super::sweep::sweep;
 use super::symbolic::symbolic_operand;
@@ -50,7 +50,7 @@ pub fn xref_operands(data: &[u8], start: u64) -> Vec<(u64, u8)> {
     };
     let mut operands = Vec::new();
     for section in sweep(func) {
-        if section.kind != SectionKind::Code {
+        if section.kind != SectionType::Code {
             continue;
         }
         for inst in &section.instructions {

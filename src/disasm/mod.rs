@@ -11,7 +11,7 @@ pub(crate) mod symbolic;
 pub(crate) mod xref;
 
 use formatter::new_formatter;
-use function::{Function, Section, SectionKind};
+use function::{Function, Section, SectionType};
 use symbolic::{SymbolicOperand, symbolic_operands};
 
 /// CLAUDE SAYS: The decoded sections of one function. Python resolves the symbolic operands
@@ -38,7 +38,7 @@ impl Disassembly {
     /// CLAUDE SAYS: `(index, kind)` for each section, where `index` is the position in the
     /// rows of `format` of the section's first row.
     #[getter]
-    fn sections(&self) -> Vec<(usize, SectionKind)> {
+    fn sections(&self) -> Vec<(usize, SectionType)> {
         let mut row = 0;
         self.sections
             .iter()

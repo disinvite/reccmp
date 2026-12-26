@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 /// CLAUDE SAYS: What a section of the function holds.
 #[pyclass(eq, eq_int, hash, frozen, module = "reccmp._native")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SectionKind {
+pub enum SectionType {
     #[pyo3(name = "CODE")]
     Code,
     /// CLAUDE SAYS: A jump table, one `dw` or `dd` per entry.
@@ -18,7 +18,7 @@ pub enum SectionKind {
 }
 
 pub(crate) struct Section {
-    pub kind: SectionKind,
+    pub kind: SectionType,
     pub instructions: Vec<Instruction>,
 }
 
@@ -109,7 +109,7 @@ impl<'a> Function<'a> {
             })
             .collect();
         Section {
-            kind: SectionKind::DataTab,
+            kind: SectionType::DataTab,
             instructions,
         }
     }

@@ -4,8 +4,9 @@
 use std::fmt::Write;
 
 use iced_x86::{
-    Code, Formatter, FormatterOperandOptions, FormatterOptionsProvider, Instruction, IntelFormatter, MemorySizeOptions, Mnemonic,
-    NumberFormattingOptions, OpKind, SymbolResolver, SymbolResult,
+    Code, Formatter, FormatterOperandOptions, FormatterOptionsProvider, Instruction,
+    IntelFormatter, MemorySizeOptions, Mnemonic, NumberFormattingOptions, OpKind, SymbolResolver,
+    SymbolResult,
 };
 
 use super::operand::{branch_target, is_direct_jump};
@@ -20,7 +21,7 @@ fn write_python_hex(text: &mut String, value: i64) {
 }
 
 /// CLAUDE SAYS: `(ip, operand, name)` for a name that the formatter puts in place of an operand.
-pub(crate) type OperandName =(u64, u32, String);
+pub(crate) type OperandName = (u64, u32, String);
 
 /// CLAUDE SAYS: Puts the names from Python in place of the numbers they replace.
 /// A near jump without a name shows its offset from the next instruction, and a jump table
@@ -54,7 +55,12 @@ impl Names {
 
 impl SymbolResolver for Names {
     fn symbol(
-        &mut self, instruction: &Instruction, formatter_operand: u32, instruction_operand: Option<u32>, address: u64, _address_size: u32,
+        &mut self,
+        instruction: &Instruction,
+        formatter_operand: u32,
+        instruction_operand: Option<u32>,
+        address: u64,
+        _address_size: u32,
     ) -> Option<SymbolResult<'_>> {
         // CLAUDE SAYS: Declare-data values are not instruction operands.
         let Some(operand) = instruction_operand else {
@@ -74,12 +80,18 @@ impl SymbolResolver for Names {
             .take_while(|&&(name_ip, _, _)| name_ip == ip)
             .position(|&(_, name_operand, _)| name_operand == operand);
         if let Some(i) = found {
-            return Some(SymbolResult::with_str(address, &self.names[self.next + i].2));
+            return Some(SymbolResult::with_str(
+                address,
+                &self.names[self.next + i].2,
+            ));
         }
         if operand == 0 && is_direct_jump(instruction) {
             // Show the jump offset rather than the absolute address
             self.relative.clear();
-            write_python_hex(&mut self.relative, branch_target(instruction).wrapping_sub(instruction.next_ip()) as i64);
+            write_python_hex(
+                &mut self.relative,
+                branch_target(instruction).wrapping_sub(instruction.next_ip()) as i64,
+            );
             return Some(SymbolResult::with_str(address, &self.relative));
         }
         None
@@ -92,7 +104,11 @@ struct CapstoneSigns;
 
 impl FormatterOptionsProvider for CapstoneSigns {
     fn operand_options(
-        &mut self, instruction: &Instruction, _operand: u32, instruction_operand: Option<u32>, _options: &mut FormatterOperandOptions,
+        &mut self,
+        instruction: &Instruction,
+        _operand: u32,
+        instruction_operand: Option<u32>,
+        _options: &mut FormatterOperandOptions,
         number_options: &mut NumberFormattingOptions<'_>,
     ) {
         if instruction.code() == Code::DeclareByte {
@@ -100,8 +116,14 @@ impl FormatterOptionsProvider for CapstoneSigns {
             return;
         }
         if let Some(operand) = instruction_operand
-            && matches!(instruction.op_kind(operand), OpKind::Immediate8to16 | OpKind::Immediate8to32)
-            && !matches!(instruction.mnemonic(), Mnemonic::And | Mnemonic::Or | Mnemonic::Xor)
+            && matches!(
+                instruction.op_kind(operand),
+                OpKind::Immediate8to16 | OpKind::Immediate8to32
+            )
+            && !matches!(
+                instruction.mnemonic(),
+                Mnemonic::And | Mnemonic::Or | Mnemonic::Xor
+            )
         {
             number_options.signed_number = true;
         }
@@ -110,8 +132,14 @@ impl FormatterOptionsProvider for CapstoneSigns {
 
 /// CLAUDE SAYS: A formatter that puts `names`, in instruction order, in place of the operands.
 pub(crate) fn new_formatter(names: Vec<OperandName>, start: u64) -> IntelFormatter {
-    let names = Names { names, next: 0, relative: String::new(), start };
-    let mut formatter = IntelFormatter::with_options(Some(Box::new(names)), Some(Box::new(CapstoneSigns)));
+    let names = Names {
+        names,
+        next: 0,
+        relative: String::new(),
+        start,
+    };
+    let mut formatter =
+        IntelFormatter::with_options(Some(Box::new(names)), Some(Box::new(CapstoneSigns)));
     let options = formatter.options_mut();
     options.set_hex_prefix("0x");
     options.set_hex_suffix("");

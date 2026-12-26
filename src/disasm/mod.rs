@@ -29,7 +29,10 @@ impl Disassembly {
     /// with the role as a `Role` constant.
     #[getter]
     fn symbolic_operands(&self) -> Vec<(u64, u8)> {
-        self.symbolic_operands.iter().map(|c| (c.value, c.role as u8)).collect()
+        self.symbolic_operands
+            .iter()
+            .map(|c| (c.value, c.role as u8))
+            .collect()
     }
 
     /// CLAUDE SAYS: `(index, kind)` for each section, where `index` is the position in the
@@ -51,7 +54,9 @@ impl Disassembly {
     /// with `names[i]` in place of symbolic operand `i`. Two lists instead of a list of
     /// `(address, text)` tuples, because Python reads the texts as a list of their own.
     fn format<'py>(
-        &self, py: Python<'py>, names: Vec<Option<String>>,
+        &self,
+        py: Python<'py>,
+        names: Vec<Option<String>>,
     ) -> PyResult<(Vec<u64>, Vec<Bound<'py, PyString>>)> {
         if names.len() != self.symbolic_operands.len() {
             return Err(PyValueError::new_err(format!(
@@ -96,6 +101,10 @@ fn disassembly(sections: Vec<Section>, func: Function) -> Disassembly {
 
 #[pyfunction]
 pub fn disassemble(data: &[u8], start: u64, is_32bit: bool) -> Disassembly {
-    let func = Function { bytes: data, start, is_32bit };
+    let func = Function {
+        bytes: data,
+        start,
+        is_32bit,
+    };
     disassembly(sweep::sweep(func), func)
 }

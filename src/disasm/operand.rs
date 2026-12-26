@@ -20,7 +20,11 @@ pub(crate) fn is_32bit(inst: &Instruction) -> bool {
 /// CLAUDE SAYS: The memory operand's displacement as an unsigned offset of the address size.
 pub(crate) fn displacement(inst: &Instruction) -> u64 {
     let displacement = inst.memory_displacement32();
-    if is_32bit(inst) { displacement as u64 } else { (displacement & 0xFFFF) as u64 }
+    if is_32bit(inst) {
+        displacement as u64
+    } else {
+        (displacement & 0xFFFF) as u64
+    }
 }
 
 pub(crate) fn has_base_or_index(inst: &Instruction) -> bool {
@@ -52,12 +56,18 @@ pub(crate) fn is_data_table(inst: &Instruction) -> bool {
 
 /// CLAUDE SAYS: The start of the table, if `is_jump_table` or `is_data_table` is true.
 pub(crate) fn table_address(inst: &Instruction) -> u64 {
-    let segment = if is_32bit(inst) { 0 } else { inst.ip() & 0xFFFF_0000 };
+    let segment = if is_32bit(inst) {
+        0
+    } else {
+        inst.ip() & 0xFFFF_0000
+    };
     segment + displacement(inst)
 }
 
 /// CLAUDE SAYS: True for a jmp, jcc, jcxz or loop to a near address in the instruction.
 pub(crate) fn is_direct_jump(inst: &Instruction) -> bool {
-    matches!(inst.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch)
-        && matches!(inst.op0_kind(), OpKind::NearBranch16 | OpKind::NearBranch32)
+    matches!(
+        inst.flow_control(),
+        FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch
+    ) && matches!(inst.op0_kind(), OpKind::NearBranch16 | OpKind::NearBranch32)
 }

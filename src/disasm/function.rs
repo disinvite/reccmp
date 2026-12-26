@@ -59,7 +59,11 @@ impl<'a> Function<'a> {
     }
 
     pub fn code_seg_mask(&self) -> u64 {
-        if self.is_32bit { 0 } else { self.start & 0xFFFF_0000 }
+        if self.is_32bit {
+            0
+        } else {
+            self.start & 0xFFFF_0000
+        }
     }
 
     pub fn pointer_size(&self) -> u64 {
@@ -104,6 +108,9 @@ impl<'a> Function<'a> {
                 inst
             })
             .collect();
-        Section { kind: SectionKind::DataTab, instructions }
+        Section {
+            kind: SectionKind::DataTab,
+            instructions,
+        }
     }
 }

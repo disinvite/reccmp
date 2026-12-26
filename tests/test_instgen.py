@@ -122,7 +122,12 @@ def test_jump_table_before_its_jump():
         SectionKind.ADDR_TAB,
         SectionKind.CODE,
     ]
-    assert [addr for addr, _ in sections[1][1]] == [0x100CDB70, 0x100CDB74, 0x100CDB78, 0x100CDB7C]
+    assert [addr for addr, _ in sections[1][1]] == [
+        0x100CDB70,
+        0x100CDB74,
+        0x100CDB78,
+        0x100CDB7C,
+    ]
     assert sections[2][1][0] == (0x100CDB80, "mov al, byte ptr [0x10102710]")
 
 
@@ -402,7 +407,11 @@ def test_16bit_data_table():
     code = b"\x2e\x8a\x87\x06\x01" b"\xc3" b"\x00\x01\x02"
     sections = get_sections(code, 0x1234_0100, is_32bit=False)
     assert [kind for kind, _ in sections] == [SectionKind.CODE, SectionKind.DATA_TAB]
-    assert [addr for addr, _ in sections[1][1]] == [0x1234_0106, 0x1234_0107, 0x1234_0108]
+    assert [addr for addr, _ in sections[1][1]] == [
+        0x1234_0106,
+        0x1234_0107,
+        0x1234_0108,
+    ]
 
 
 def test_jump_table_ends_at_entry_outside_function():

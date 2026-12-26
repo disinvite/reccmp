@@ -43,7 +43,11 @@ fn access(inst: &Instruction, operand: u32) -> Access {
 /// as an `XrefKind` constant. Skips jumps, and each code section ends at its first ret.
 #[pyfunction]
 pub fn xref_operands(data: &[u8], start: u64) -> Vec<(u64, u8)> {
-    let func = Function { bytes: data, start, is_32bit: true };
+    let func = Function {
+        bytes: data,
+        start,
+        is_32bit: true,
+    };
     let mut operands = Vec::new();
     for section in sweep(func) {
         if section.kind != SectionKind::Code {

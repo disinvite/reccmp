@@ -509,9 +509,7 @@ def test_jump_table_wrong_order(
         + b"\xc3"
     )
     recm = (
-        b"\xff\x24\x85\x07\x04\x00\x00"
-        + b"\x0f\x04\x00\x00\x00\x04\x00\x00"
-        + b"\xc3"
+        b"\xff\x24\x85\x07\x04\x00\x00" + b"\x0f\x04\x00\x00\x00\x04\x00\x00" + b"\xc3"
     )
 
     # Required to get an `<OFFSET1>` into the jump instruction

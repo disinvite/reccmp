@@ -71,7 +71,12 @@ pub(crate) fn symbolic_operand(inst: &Instruction, operand: u32) -> Option<Symbo
         OpKind::Immediate16 | OpKind::Immediate32 => immediate_value(inst, operand)?,
         _ => return None,
     };
-    Some(SymbolicOperand { ip: inst.ip(), operand, value, role })
+    Some(SymbolicOperand {
+        ip: inst.ip(),
+        operand,
+        value,
+        role,
+    })
 }
 
 /// CLAUDE SAYS: The target of a direct near call or jmp, and its role.
@@ -89,8 +94,15 @@ fn far_branch_value(inst: &Instruction, kind: OpKind) -> Option<(u64, Role)> {
     if inst.mnemonic() != Mnemonic::Call {
         return None;
     }
-    let offset = if kind == OpKind::FarBranch16 { inst.far_branch16() as u64 } else { inst.far_branch32() as u64 };
-    Some((((inst.far_branch_selector() as u64) << 16) + offset, Role::FarCall))
+    let offset = if kind == OpKind::FarBranch16 {
+        inst.far_branch16() as u64
+    } else {
+        inst.far_branch32() as u64
+    };
+    Some((
+        ((inst.far_branch_selector() as u64) << 16) + offset,
+        Role::FarCall,
+    ))
 }
 
 /// CLAUDE SAYS: The immediate value of the operand, if it could be an address, and its role.
@@ -100,7 +112,11 @@ fn immediate_value(inst: &Instruction, operand: u32) -> Option<(u64, Role)> {
     if operand == 0 && mnemonic != Mnemonic::Push {
         return None;
     }
-    let role = if mnemonic == Mnemonic::Cmp { Role::CompareImmediate } else { Role::Immediate };
+    let role = if mnemonic == Mnemonic::Cmp {
+        Role::CompareImmediate
+    } else {
+        Role::Immediate
+    };
     Some((inst.immediate(operand), role))
 }
 
@@ -122,7 +138,11 @@ fn memory_value(inst: &Instruction) -> Option<(u64, Role)> {
 
     // Special handling for absolute indirect CALL.
     let near_indirect_call = inst.mnemonic() == Mnemonic::Call && !inst.is_call_far_indirect();
-    let role = if near_indirect_call { Role::IndirectPointer } else { Role::Pointer };
+    let role = if near_indirect_call {
+        Role::IndirectPointer
+    } else {
+        Role::Pointer
+    };
     Some((displacement(inst), role))
 }
 

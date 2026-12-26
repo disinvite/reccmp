@@ -88,7 +88,10 @@ impl Sweep<'_> {
 
 pub(crate) fn sweep(func: Function) -> Vec<Section> {
     let confirmed_addrs = BTreeMap::from([(func.start, SectionKind::Code)]);
-    let mut sweep = Sweep { func, confirmed_addrs };
+    let mut sweep = Sweep {
+        func,
+        confirmed_addrs,
+    };
     let mut sections = Vec::new();
     let mut addr = func.start;
 
@@ -101,7 +104,10 @@ pub(crate) fn sweep(func: Function) -> Vec<Section> {
                     break;
                 };
                 addr = last.next_ip();
-                sections.push(Section { kind: SectionKind::Code, instructions });
+                sections.push(Section {
+                    kind: SectionKind::Code,
+                    instructions,
+                });
             }
             SectionKind::AddrTab => {
                 let (instructions, table_end) = sweep.jump_table(addr, end);
@@ -109,7 +115,10 @@ pub(crate) fn sweep(func: Function) -> Vec<Section> {
                 if instructions.is_empty() {
                     break;
                 }
-                sections.push(Section { kind: SectionKind::AddrTab, instructions });
+                sections.push(Section {
+                    kind: SectionKind::AddrTab,
+                    instructions,
+                });
                 addr = table_end;
             }
             SectionKind::DataTab => {

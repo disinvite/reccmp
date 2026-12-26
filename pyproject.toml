@@ -26,7 +26,6 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "capstone==5.0.9",
     "colorama>=0.4.6",
     "pystache==0.6.8",
     "pydantic==2.14.4",

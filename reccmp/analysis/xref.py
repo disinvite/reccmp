@@ -1,14 +1,9 @@
 import enum
-import re
 from collections import Counter
 from functools import partial
 from typing import Callable, Mapping
 from typing_extensions import Buffer
-from reccmp.compare.asm.const import JUMP_MNEMONICS
-from reccmp.compare.asm.instgen import (
-    InstructGen,
-    SectionType,
-)
+from reccmp._native import XrefKind, xref_operands
 from reccmp.formats import Image
 from reccmp.types import EntityType, ImageId
 from reccmp.compare.db import EntityDb
@@ -26,7 +21,15 @@ Xref = tuple[int, RefType]
 FunctionXrefMap = Mapping[int, tuple[Xref, ...]]
 
 
-ADDR_REGEX = re.compile(r"0x[0-9a-f]{6,8}")
+# CLAUDE SAYS: The smallest value that could be an address: six hex digits, as
+# the old capstone text regex `0x[0-9a-f]{6,8}` required.
+MIN_ADDR = 0x100000
+
+REF_TYPES = {
+    XrefKind.READ: RefType.READ,
+    XrefKind.WRITE: RefType.WRITE,
+    XrefKind.CALL: RefType.CALL,
+}
 
 
 class XrefCollector:
@@ -40,34 +43,10 @@ class XrefCollector:
         self.is_entity = is_entity
         self.seen_addrs = []
 
-    def _append_addrs(self, text: str, ref_type: RefType):
-        for hex_str in ADDR_REGEX.findall(text):
-            addr = int(hex_str, 16)
-            if self.is_entity(addr):
-                self.seen_addrs.append((addr, ref_type))
-
     def analyze(self, data: Buffer, start_addr: int):
-        ig = InstructGen(bytes(data), start_addr, True)
-
-        for section in ig.sections:
-            if section.type == SectionType.CODE:
-                for inst in section.contents:
-                    inst_mnemonic, inst_op_str = inst[2:]
-                    if inst_mnemonic == "ret":
-                        break
-
-                    if inst_mnemonic in JUMP_MNEMONICS:
-                        continue
-
-                    if inst_mnemonic in ("call",):
-                        self._append_addrs(inst_op_str, RefType.CALL)
-                        # self._append_addrs(inst_op_str, RefType.READ)
-                    elif inst_mnemonic in ("mov", "fstp"):
-                        dst_operand, _, src_operand = inst_op_str.partition(", ")
-                        self._append_addrs(dst_operand, RefType.WRITE)
-                        self._append_addrs(src_operand, RefType.READ)
-                    else:
-                        self._append_addrs(inst_op_str, RefType.READ)
+        for addr, kind in xref_operands(bytes(data), start_addr):
+            if addr >= MIN_ADDR and self.is_entity(addr):
+                self.seen_addrs.append((addr, REF_TYPES[kind]))
 
 
 def get_function_sample_size(db: EntityDb, image_id: ImageId, addr: int) -> int:

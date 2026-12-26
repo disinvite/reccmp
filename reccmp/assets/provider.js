@@ -1,3 +1,4 @@
+/** @import { ReccmpEvent } from './events' */
 /** @import { InternalStateCallback } from './types' */
 
 import {
@@ -30,7 +31,8 @@ class ReccmpProvider extends window.HTMLElement {
      */
     this.listeners = new Map();
 
-    this.addEventListener(ReccmpRegisterEvent.eventName, ({ callback }) => {
+    this.addEventListener(ReccmpRegisterEvent.eventName, (evt) => {
+      const callback = /** @type {ReccmpRegisterEvent} */ (evt).value;
       const unsubscribe = () => {
         this.listeners.delete(callback);
       };
@@ -38,58 +40,27 @@ class ReccmpProvider extends window.HTMLElement {
       callback(this.reccmp.state, unsubscribe);
     });
 
-    this.addEventListener(ReccmpHidePerfectEvent.eventName, (evt) => {
-      this.reccmp.setHidePerfect(evt.value);
-      this.callListeners();
-    });
+    this.on(ReccmpHidePerfectEvent, (value) => this.reccmp.setHidePerfect(value));
+    this.on(ReccmpHideStubEvent, (value) => this.reccmp.setHideStub(value));
+    this.on(ReccmpShowRecompEvent, (value) => this.reccmp.setShowRecomp(value));
+    this.on(ReccmpPrevPageEvent, () => this.reccmp.setPageNumber(this.reccmp.state.pageNumber - 1));
+    this.on(ReccmpNextPageEvent, () => this.reccmp.setPageNumber(this.reccmp.state.pageNumber + 1));
+    this.on(ReccmpSetPageEvent, (value) => this.reccmp.setPageNumber(value));
+    this.on(ReccmpQueryEvent, (value) => this.reccmp.setQuery(value));
+    this.on(ReccmpFilterTypeEvent, (value) => this.reccmp.setFilterType(value));
+    this.on(ReccmpSortColEvent, (value) => this.reccmp.setSortCol(value));
+    this.on(ReccmpPageSizeEvent, (value) => this.reccmp.setPageSize(value));
+    this.on(ReccmpToggleExpandedEvent, (value) => this.reccmp.toggleExpanded(value));
+  }
 
-    this.addEventListener(ReccmpHideStubEvent.eventName, (evt) => {
-      this.reccmp.setHideStub(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpShowRecompEvent.eventName, (evt) => {
-      this.reccmp.setShowRecomp(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpPrevPageEvent.eventName, () => {
-      this.reccmp.setPageNumber(this.reccmp.state.pageNumber - 1);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpNextPageEvent.eventName, () => {
-      this.reccmp.setPageNumber(this.reccmp.state.pageNumber + 1);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpSetPageEvent.eventName, (evt) => {
-      this.reccmp.setPageNumber(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpQueryEvent.eventName, (evt) => {
-      this.reccmp.setQuery(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpFilterTypeEvent.eventName, (evt) => {
-      this.reccmp.setFilterType(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpSortColEvent.eventName, (evt) => {
-      this.reccmp.setSortCol(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpPageSizeEvent.eventName, (evt) => {
-      this.reccmp.setPageSize(evt.value);
-      this.callListeners();
-    });
-
-    this.addEventListener(ReccmpToggleExpandedEvent.eventName, (evt) => {
-      this.reccmp.toggleExpanded(evt.value);
+  /**
+   * @template T
+   * @param {{ new (value: T): ReccmpEvent<T>, eventName: string }} eventClass
+   * @param {(value: T) => void} setState
+   */
+  on(eventClass, setState) {
+    this.addEventListener(eventClass.eventName, (evt) => {
+      setState(/** @type {ReccmpEvent<T>} */ (evt).value);
       this.callListeners();
     });
   }

@@ -504,9 +504,13 @@ def test_jump_table_wrong_order(
         # jmp dword ptr [eax * 4 + $jump_table]
         b"\xff\x24\x85\x07\x02\x00\x00"
         # $jump_table:
-        + b"\x33\x04\x00\x00\x43\x04\x00\x00"
+        + b"\x00\x02\x00\x00\x0f\x02\x00\x00"
+        # CLAUDE SAYS: ret, so that both entries point inside the function.
+        + b"\xc3"
     )
-    recm = b"\xff\x24\x85\x07\x04\x00\x00" + b"\x43\x06\x00\x00\x33\x06\x00\x00"
+    recm = (
+        b"\xff\x24\x85\x07\x04\x00\x00" + b"\x0f\x04\x00\x00\x00\x04\x00\x00" + b"\xc3"
+    )
 
     # Required to get an `<OFFSET1>` into the jump instruction
     is_relocated_addr = Mock(return_value=True)
@@ -520,18 +524,21 @@ def test_jump_table_wrong_order(
         ("insert", 1, 1, 1, 2),
         ("equal", 1, 2, 2, 3),
         ("delete", 2, 3, 3, 3),
+        ("equal", 3, 4, 3, 4),
     ]
 
     assert orig_lines(diffreport.diff) == [
         (0x200, "jmp dword ptr [eax*4 + <OFFSET1>]"),
-        (0x207, "dd start + 0x233"),
-        (0x20B, "dd start + 0x243"),
+        (0x207, "dd start + 0x0"),
+        (0x20B, "dd start + 0xf"),
+        (0x20F, "ret"),
     ]
 
     assert recomp_lines(diffreport.diff) == [
         (0x400, "jmp dword ptr [eax*4 + <OFFSET1>]"),
-        (0x407, "dd start + 0x243"),
-        (0x40B, "dd start + 0x233"),
+        (0x407, "dd start + 0xf"),
+        (0x40B, "dd start + 0x0"),
+        (0x40F, "ret"),
     ]
 
 
@@ -549,14 +556,14 @@ def test_data_table_wrong_order(
         # jmp dword ptr [eax * 4 + $jump_table]
         + b"\xff\x24\x85\x0d\x02\x00\x00"
         # $jump_table:
-        + b"\x33\x02\x00\x00\x43\x02\x00\x00"
+        + b"\x00\x02\x00\x00\x06\x02\x00\x00"
         # $data_table:
         + b"\x05\x02\x03\x00\x03"
     )
     recm = (
         b"\x8a\x81\x15\x04\x00\x00"
         + b"\xff\x24\x85\x0d\x04\x00\x00"
-        + b"\x33\x04\x00\x00\x43\x04\x00\x00"
+        + b"\x00\x04\x00\x00\x06\x04\x00\x00"
         + b"\x03\x02\x05\x00\x03"
     )
 
@@ -578,8 +585,8 @@ def test_data_table_wrong_order(
     assert orig_lines(diffreport.diff) == [
         (0x200, "mov al, byte ptr [ecx + <OFFSET1>]"),
         (0x206, "jmp dword ptr [eax*4 + <OFFSET2>]"),
-        (0x20D, "dd start + 0x33"),
-        (0x211, "dd start + 0x43"),
+        (0x20D, "dd start + 0x0"),
+        (0x211, "dd start + 0x6"),
         (0x215, "db 0x5"),
         (0x216, "db 0x2"),
         (0x217, "db 0x3"),
@@ -590,8 +597,8 @@ def test_data_table_wrong_order(
     assert recomp_lines(diffreport.diff) == [
         (0x400, "mov al, byte ptr [ecx + <OFFSET1>]"),
         (0x406, "jmp dword ptr [eax*4 + <OFFSET2>]"),
-        (0x40D, "dd start + 0x33"),
-        (0x411, "dd start + 0x43"),
+        (0x40D, "dd start + 0x0"),
+        (0x411, "dd start + 0x6"),
         (0x415, "db 0x3"),
         (0x416, "db 0x2"),
         (0x417, "db 0x5"),
@@ -655,8 +662,8 @@ def test_compare_without_distinct_size(
 
     assert diffreport.match_ratio == 1.0
     assert diffreport.diff.codes == [("equal", 0, 1, 0, 1)]
-    assert orig_lines(diffreport.diff) == [(0x0, "nop ")]
-    assert recomp_lines(diffreport.diff) == [(0x0, "nop ")]
+    assert orig_lines(diffreport.diff) == [(0x0, "nop")]
+    assert recomp_lines(diffreport.diff) == [(0x0, "nop")]
 
 
 def test_compare_with_distinct_size(
@@ -698,13 +705,13 @@ def test_compare_with_distinct_size(
         ("delete", 1, 4, 1, 1),
     ]
     assert orig_lines(diffreport.diff) == [
-        (0x0, "nop "),
-        (0x1, "nop "),
-        (0x2, "nop "),
-        (0x3, "ret "),
+        (0x0, "nop"),
+        (0x1, "nop"),
+        (0x2, "nop"),
+        (0x3, "ret"),
     ]
     assert recomp_lines(diffreport.diff) == [
-        (0x0, "nop "),
+        (0x0, "nop"),
     ]
 
 

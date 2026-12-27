@@ -2,13 +2,13 @@
 
 from unittest.mock import Mock, patch
 import pytest
+from reccmp._native import Role
 from reccmp.compare.asm.parse import ParseAsm
 from reccmp.compare.asm.replacement import (
     AddrTestProtocol,
     NameReplacementProtocol,
     OperandType,
 )
-from reccmp.compare.asm.instgen import get_disassembler
 
 
 def parse_asm(p: ParseAsm, code: bytes, start: int) -> list[tuple[int, str]]:
@@ -21,8 +21,8 @@ def sanitize(p: ParseAsm, code: bytes) -> str:
     """Disassemble and symbolicate in one pass.
     This is a bridge to a refactored symbolication (sanitization) step that does not use strings as input.
     """
-    [inst] = get_disassembler(p.is_32bit).disasm_lite(code, 0x1000)
-    _, op_str = p.sanitize(inst)
+    [(_, text)] = parse_asm(p, code, 0x1000)
+    _, _, op_str = text.partition(" ")
     return op_str
 
 
@@ -76,12 +76,11 @@ def test_pointer_instructions(code: bytes):
 
 @pytest.mark.parametrize("code", POINTER_INSTRUCTIONS)
 def test_pointer_instructions_deterministic(code: bytes):
-    """Calling sanitize() twice on the same instruction should give the same result.
+    """CLAUDE SAYS: The same instruction twice in a function should give the same result.
     i.e. we use the same placeholder for the same address."""
     p = ParseAsm()
-    op_str1 = sanitize(p, code)
-    op_str2 = sanitize(p, code)
-    assert op_str1 == op_str2
+    [(_, text1), (_, text2)] = parse_asm(p, code * 2, 0x1000)
+    assert text1 == text2
 
 
 @pytest.mark.parametrize("code", POINTER_INSTRUCTIONS)
@@ -252,17 +251,16 @@ def test_skip_small_instructions(code: bytes):
     For 32-bit PE binaries, the starting virtual address is either 0x10000000
     or 0x4000000, so the instruction must be at least 5 bytes.
     (1 for the opcode, 4 for the operand)"""
-    with patch("reccmp.compare.asm.parse.ParseAsm.sanitize") as mock:
+    with patch("reccmp.compare.asm.parse.ParseAsm.resolve") as mock:
         p = ParseAsm()
         p.parse_asm(code, 0)
         mock.assert_not_called()
 
 
-@pytest.mark.xfail(reason="Known issue.")
 def test_should_skip_regardless_of_register():
-    """Known limitation of the above optimization: using a different register
-    changes the size of the instruction. Ideally we are consistent."""
-    with patch("reccmp.compare.asm.parse.ParseAsm.sanitize") as mock:
+    """CLAUDE SAYS: Using a different register changes the size of the instruction,
+    but not whether its 16-bit immediate could be an address."""
+    with patch("reccmp.compare.asm.parse.ParseAsm.resolve") as mock:
         p = ParseAsm()
         p.parse_asm(b"\x66\x3d\x00\x01", 0)  # cmp ax, 0x100
         p.parse_asm(b"\x66\x81\xf9\x00\x01", 0)  # cmp cx, 0x100
@@ -289,10 +287,10 @@ def test_jmp_ignore_placeholder():
     p = ParseAsm()
 
     # Establish placeholder for 0x2000
-    sanitize(p, b"\xe8\xfb\x0f\x00\x00")  # call 0x2000
+    p.resolve(0x2000, Role.CALL)
     assert 0x2000 in p.replacements
 
-    op_str = sanitize(p, b"\xe9\xfb\x0f\x00\x00")  # jmp 0x2000
+    op_str = p.resolve(0x2000, Role.JMP)
 
     # Do not use the existing placeholder
     assert op_str != "<OFFSET1>"
@@ -331,15 +329,13 @@ def test_cmp_ignore_placeholder():
     p = ParseAsm()
 
     # Establish placeholder for 0x2000
-    sanitize(p, b"\xe8\xfb\x0f\x00\x00")  # call 0x2000
+    p.resolve(0x2000, Role.CALL)
     assert 0x2000 in p.replacements
 
-    code = b"\x3d\x00\x20\x00\x00"  # cmp eax, 0x2000
-
-    op_str = sanitize(p, code)
+    op_str = p.resolve(0x2000, Role.COMPARE_IMMEDIATE)
 
     # Do not use the existing placeholder
-    assert op_str == "eax, 0x2000"
+    assert op_str is None
 
 
 def test_cmp_with_name_lookup():
@@ -390,11 +386,11 @@ def test_replacement_numbering():
 
     p = ParseAsm(name_lookup=substitute_1234_mock)
 
-    op_str = sanitize(p, b"\xff\x05\x34\x12\x00\x00")  # inc dword ptr [0x1234]
-    assert op_str == "dword ptr [Hello]"
+    op_str = p.resolve(0x1234, Role.POINTER)
+    assert op_str == "Hello"
 
-    op_str = sanitize(p, b"\xff\x05\x55\x55\x00\x00")  # inc dword ptr [0x5555]
-    assert op_str == "dword ptr [<OFFSET2>]"
+    op_str = p.resolve(0x5555, Role.POINTER)
+    assert op_str == "<OFFSET2>"
 
 
 def test_absolute_indirect():
@@ -422,47 +418,41 @@ def test_direct_and_indirect_different_names():
 
     lookup_mock = Mock(side_effect=lookup)
 
-    indirect_inst = b"\xff\x15\x34\x12\x00\x00"  # call dword ptr [0x1234]
-    direct_inst = b"\xa1\x34\x12\x00\x00"  # mov eax, dword ptr [0x1234]
-
     # Indirect first
     p = ParseAsm(name_lookup=lookup_mock)
-    op_str = sanitize(p, indirect_inst)
-    assert op_str == "dword ptr [Indirect]"
+    op_str = p.resolve(0x1234, Role.INDIRECT_POINTER)
+    assert op_str == "Indirect"
 
-    op_str = sanitize(p, direct_inst)
-    assert op_str == "eax, dword ptr [Direct]"
+    op_str = p.resolve(0x1234, Role.POINTER)
+    assert op_str == "Direct"
 
     # Direct first
     p = ParseAsm(name_lookup=lookup_mock)
-    op_str = sanitize(p, direct_inst)
-    assert op_str == "eax, dword ptr [Direct]"
+    op_str = p.resolve(0x1234, Role.POINTER)
+    assert op_str == "Direct"
 
-    op_str = sanitize(p, indirect_inst)
-    assert op_str == "dword ptr [Indirect]"
+    op_str = p.resolve(0x1234, Role.INDIRECT_POINTER)
+    assert op_str == "Indirect"
 
     # Now verify that we use cached values for each
     name_lookup = Mock(spec=NameReplacementProtocol, return_value=None)
     p.name_lookup = name_lookup
-    op_str = sanitize(p, indirect_inst)
-    assert op_str == "dword ptr [Indirect]"
+    op_str = p.resolve(0x1234, Role.INDIRECT_POINTER)
+    assert op_str == "Indirect"
 
-    op_str = sanitize(p, direct_inst)
-    assert op_str == "eax, dword ptr [Direct]"
+    op_str = p.resolve(0x1234, Role.POINTER)
+    assert op_str == "Direct"
 
     name_lookup.assert_not_called()
 
 
 def test_direct_and_indirect_placeholders():
     """If no addresses are known, placeholders for direct and indirect lookup must be distinct"""
-    indirect_inst = b"\xff\x15\x34\x12\x00\x00"  # call dword ptr [0x1234]
-    direct_inst = b"\xa1\x34\x12\x00\x00"  # mov eax, dword ptr [0x1234]
-
     name_lookup = Mock(spec=NameReplacementProtocol, return_value=None)
     p = ParseAsm(name_lookup=name_lookup)
 
-    indirect_op_str = sanitize(p, indirect_inst)
-    direct_op_str = sanitize(p, direct_inst)
+    indirect_op_str = p.resolve(0x1234, Role.INDIRECT_POINTER)
+    direct_op_str = p.resolve(0x1234, Role.POINTER)
 
     # Must use two different placeholders
     assert indirect_op_str != direct_op_str
@@ -543,7 +533,7 @@ def test_16bit_calls():
     # Placeholders used for both.
     assert parse_asm(p, code, start) == [
         (start, "call <OFFSET1>"),
-        (start + 3, "lcall <OFFSET2>"),
+        (start + 3, "call far <OFFSET2>, seg"),
     ]
 
     # Demonstrate address replacement.
@@ -556,7 +546,7 @@ def test_16bit_calls():
     # Capstone makes these adjustments automatically.
     assert parse_asm(p, code, start) == [
         (start, "call Hello"),
-        (start + 3, "lcall Test"),
+        (start + 3, "call far Test, seg"),
     ]
 
 
@@ -569,8 +559,8 @@ def test_16bit_jump_table():
         # nop padding to 16 bytes
         (b"\x90" * 11) +
         # jump table
-        b"\x20\x10"
-        b"\x30\x10"
+        b"\x08\x10"
+        b"\x0c\x10"
     )
 
     start = 0x10001000
@@ -580,8 +570,8 @@ def test_16bit_jump_table():
     assert asm[0] == (start, "jmp word ptr cs:[bx + 0x1010]")
     # Sanitized offsets are relative to the function start.
     assert asm[-2:] == [
-        (start + 0x10, "dw start + 0x20"),
-        (start + 0x12, "dw start + 0x30"),
+        (start + 0x10, "dw start + 0x8"),
+        (start + 0x12, "dw start + 0xc"),
     ]
 
 
@@ -593,8 +583,8 @@ def test_32bit_jump_table():
         # nop padding to 16 bytes
         (b"\x90" * 9) +
         # jump table
-        b"\x20\x00\x00\x10"
-        b"\x30\x00\x00\x10"
+        b"\x08\x00\x00\x10"
+        b"\x0c\x00\x00\x10"
     )
 
     start = 0x10000000
@@ -604,6 +594,6 @@ def test_32bit_jump_table():
     assert asm[0] == (start, "jmp dword ptr [eax*4 + 0x10000010]")
     # Sanitized offsets are relative to the function start.
     assert asm[-2:] == [
-        (start + 0x10, "dd start + 0x20"),
-        (start + 0x14, "dd start + 0x30"),
+        (start + 0x10, "dd start + 0x8"),
+        (start + 0x14, "dd start + 0xc"),
     ]

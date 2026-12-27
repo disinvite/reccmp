@@ -1,10 +1,22 @@
-from reccmp.compare.asm.instgen import InstructGen, SectionType
+import pytest
+from reccmp._native import SectionType, disassemble
+
+Section = tuple[SectionType, list[tuple[int, str]]]
+
+
+def get_sections(data: bytes, start: int, is_32bit: bool = True) -> list[Section]:
+    """CLAUDE SAYS: Each section's kind and its `(address, text)` rows."""
+    dis = disassemble(data, start, is_32bit)
+    addrs, lines = dis.format([None] * len(dis.symbolic_operands))
+    rows = list(zip(addrs, lines))
+    ends = [index for index, _ in dis.sections[1:]] + [len(rows)]
+    return [(kind, rows[index:end]) for (index, kind), end in zip(dis.sections, ends)]
 
 
 def test_ret():
     """Make sure we can handle a function with one instruction."""
-    ig = InstructGen(b"\xc3", 0)
-    assert len(ig.sections) == 1
+    sections = get_sections(b"\xc3", 0)
+    assert len(sections) == 1
 
 
 SCORE_NOTIFY = (
@@ -31,17 +43,17 @@ def test_score_notify():
     """Score::Notify function from 0x10001410 in LEGO1.
     Good representative function for jump table (at 0x100014d4)
     and switch data (at 0x100014ec)."""
-    ig = InstructGen(SCORE_NOTIFY, 0x10001410)
+    sections = get_sections(SCORE_NOTIFY, 0x10001410)
 
     # Did we get everything?
-    assert len(ig.sections) == 3
-    types_only = tuple(s.type for s in ig.sections)
+    assert len(sections) == 3
+    types_only = tuple(kind for kind, _ in sections)
     assert types_only == (SectionType.CODE, SectionType.ADDR_TAB, SectionType.DATA_TAB)
 
     # CODE section stopped at correct place?
-    section = ig.sections[0]
-    assert section.type == SectionType.CODE
-    last_inst_address = section.contents[-1][0]
+    kind, rows = sections[0]
+    assert kind == SectionType.CODE
+    last_inst_address = rows[-1][0]
 
     assert last_inst_address == 0x100014D2
     # n.b. 0x100014d2 is the dummy instruction `mov edi, edi`
@@ -50,7 +62,7 @@ def test_score_notify():
     # to include this because it is not junk data.
 
     # 6 switch addresses
-    assert len(ig.sections[1].contents) == 6
+    assert len(sections[1][1]) == 6
 
     # TODO: The data table at the end includes all of the 0xCC padding bytes.
 
@@ -59,9 +71,11 @@ SMACK_CASE = (
     # LEGO1: 0x100cdc43 (modified so jump table points at +0x1016)
     b"\x2e\xff\x24\x8d\x16\x10\x00\x00"
     # LEGO1: 0x100cdb62 (instructions before and after jump table)
-    b"\x8b\xf8\xeb\x1a\x87\xdb\x87\xc9\x87\xdb\x87\xc9\x87\xdb\x50\xdc"
-    b"\x0c\x10\xd0\xe2\x0c\x10\xb0\xe8\x0c\x10\x50\xe9\x0c\x10\xa0\x10"
-    b"\x27\x10\x10\x3c\x11\x77\x17\x8a\xc8"
+    b"\x8b\xf8\xeb\x1a\x87\xdb\x87\xc9\x87\xdb\x87\xc9\x87\xdb"
+    # CLAUDE SAYS: The jump table, with the entries moved to 0x1008, 0x1026, 0x102b and 0x102f
+    # to point inside this function.
+    b"\x08\x10\x00\x00\x26\x10\x00\x00\x2b\x10\x00\x00\x2f\x10\x00\x00"
+    b"\xa0\x10\x27\x10\x10\x3c\x11\x77\x17\x8a\xc8"
 )
 
 
@@ -69,15 +83,52 @@ def test_smack_case():
     """Case where we have code / jump table / code.
     Need to properly separate code sections, eliminate junk instructions
     and continue disassembling at the proper address following the data."""
-    ig = InstructGen(SMACK_CASE, 0x1000)
-    assert len(ig.sections) == 3
-    assert ig.sections[0].type == ig.sections[2].type == SectionType.CODE
+    sections = get_sections(SMACK_CASE, 0x1000)
+    assert len(sections) == 3
+    assert sections[0][0] == sections[2][0] == SectionType.CODE
 
     # Make sure we captured the instruction immediately after
-    section = ig.sections[2]
-    assert section.type == SectionType.CODE
-    first_inst_mnemonic = section.contents[0][2]
+    kind, rows = sections[2]
+    assert kind == SectionType.CODE
+    first_inst_mnemonic = rows[0][1].split()[0]
     assert first_inst_mnemonic == "mov"
+
+
+@pytest.mark.xfail(reason="Limitation of current disassembler")
+def test_jump_table_before_its_jump():
+    """CLAUDE SAYS: A jump table is detected when the indirect jump that uses it comes after it.
+    Based on LEGO1 0x100cdb64 in _SmackDoFrameToBuffer, with the entries moved to
+    point inside this function.
+    100cdb64 jmp 0x100cdb80
+    100cdb66 xchg ebx, ebx / xchg ecx, ecx (x5)
+    100cdb70 dd 0x100cdb90, 0x100cdb91, 0x100cdb92, 0x100cdb93
+    100cdb80 mov al, byte ptr [0x10102710]
+    100cdb85 jmp dword ptr cs:[ecx*4 + 0x100cdb70]
+    100cdb8d nop (x3)
+    100cdb90 ret (x4)
+    """
+    code = (
+        b"\xeb\x1a"
+        b"\x87\xdb\x87\xc9\x87\xdb\x87\xc9\x87\xdb"
+        b"\x90\xdb\x0c\x10\x91\xdb\x0c\x10\x92\xdb\x0c\x10\x93\xdb\x0c\x10"
+        b"\xa0\x10\x27\x10\x10"
+        b"\x2e\xff\x24\x8d\x70\xdb\x0c\x10"
+        b"\x90\x90\x90"
+        b"\xc3\xc3\xc3\xc3"
+    )
+    sections = get_sections(code, 0x100CDB64)
+    assert [kind for kind, _ in sections] == [
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.CODE,
+    ]
+    assert [addr for addr, _ in sections[1][1]] == [
+        0x100CDB70,
+        0x100CDB74,
+        0x100CDB78,
+        0x100CDB7C,
+    ]
+    assert sections[2][1][0] == (0x100CDB80, "mov al, byte ptr [0x10102710]")
 
 
 # BETA10 0x1004c9cc
@@ -95,17 +146,17 @@ BETA_FUNC = (
 
 def test_beta_case():
     """Complete (and short) function with CODE / ADDR / CODE"""
-    ig = InstructGen(BETA_FUNC, 0x1004C9CC)
+    sections = get_sections(BETA_FUNC, 0x1004C9CC)
     # The JMP into the jump table immediately precedes the jump table.
     # We have to detect this and switch sections correctly or we will only
     # get 1 section.
-    assert len(ig.sections) == 3
-    assert ig.sections[0].type == ig.sections[2].type == SectionType.CODE
+    assert len(sections) == 3
+    assert sections[0][0] == sections[2][0] == SectionType.CODE
 
     # Make sure we captured the instruction immediately after
-    section = ig.sections[2]
-    assert section.type == SectionType.CODE
-    first_inst_mnemonic = section.contents[0][2]
+    kind, rows = sections[2]
+    assert kind == SectionType.CODE
+    first_inst_mnemonic = rows[0][1].split()[0]
     assert first_inst_mnemonic == "mov"
 
 
@@ -128,14 +179,14 @@ THUNK_TEST = (
 def test_thunk_case():
     """Adjuster thunk incorrectly annotated.
     We are reading way more bytes than we should for this function."""
-    ig = InstructGen(THUNK_TEST, 0x1000FB50)
+    sections = get_sections(THUNK_TEST, 0x1000FB50)
     # No switch cases here, so the only section is code.
     # This caused an infinite loop during testing so the goal is just to finish.
-    assert len(ig.sections) == 1
+    assert len(sections) == 1
 
     # TODO: We might detect the 0xCC padding bytes and cut off the function.
     # If we did that, we would correctly read only 2 instructions.
-    # assert len(ig.sections[0].contents) == 2
+    # assert len(sections[0][1]) == 2
 
 
 # LEGO1 0x1006f080, Infocenter::HandleEndAction
@@ -215,10 +266,10 @@ HANDLE_END_ACTION = (
 
 def test_action_case():
     """3 switches: 3 jump tables, 1 data table"""
-    ig = InstructGen(HANDLE_END_ACTION, 0x1006F080)
+    sections = get_sections(HANDLE_END_ACTION, 0x1006F080)
     # Two of the jump tables (0x1006f478 with 5, 0x1006f48c with 8)
     # are contiguous.
-    assert len(ig.sections) == 5
+    assert len(sections) == 5
 
 
 # MFC 3.1, CDocument::ReportSaveLoadException
@@ -255,9 +306,9 @@ def test_movzx_data_table():
     00451df7 0f b6 88        MOVZX      this,byte ptr [EAX + 0x451ed5]=>PTR_caseD_7_00
              d5 1e 45 00
     """
-    ig = InstructGen(REPORT_SAVE_LOAD_EXCEPTION, 0x451D73)
-    assert len(ig.sections) == 3
-    assert [section.type for section in ig.sections] == [
+    sections = get_sections(REPORT_SAVE_LOAD_EXCEPTION, 0x451D73)
+    assert len(sections) == 3
+    assert [kind for kind, _ in sections] == [
         SectionType.CODE,
         SectionType.ADDR_TAB,
         SectionType.DATA_TAB,
@@ -296,23 +347,88 @@ def test_jump_table_contains_its_own_stop():
     destinations instead, we need to detect it and end the table at the correct spot.
 
     In the memcpy example, there are two tables with this pattern."""
-    ig = InstructGen(MSVC4_MEMCPY, 0x458090)
-    assert [section.type for section in ig.sections] == [
+    sections = get_sections(MSVC4_MEMCPY, 0x458090)
+    assert [kind for kind, _ in sections] == [
         SectionType.CODE,
         SectionType.ADDR_TAB,
         SectionType.CODE,
         SectionType.ADDR_TAB,
         SectionType.CODE,
     ]
-    assert ig.sections[1].contents == [
-        (0x4580C8, 0x458100),
-        (0x4580CC, 0x4580FC),
-        (0x4580D0, 0x4580EC),
-        (0x4580D4, 0x4580D8),
+    # CLAUDE SAYS: `format` writes each destination as an offset from the function start.
+    assert sections[1][1] == [
+        (0x4580C8, "dd start + 0x70"),
+        (0x4580CC, "dd start + 0x6c"),
+        (0x4580D0, "dd start + 0x5c"),
+        (0x4580D4, "dd start + 0x48"),
     ]
-    assert ig.sections[3].contents == [
-        (0x458160, 0x45819E),
-        (0x458164, 0x458198),
-        (0x458168, 0x458188),
-        (0x45816C, 0x458170),
+    assert sections[3][1] == [
+        (0x458160, "dd start + 0x10e"),
+        (0x458164, "dd start + 0x108"),
+        (0x458168, "dd start + 0xf8"),
+        (0x45816C, "dd start + 0xe0"),
     ]
+
+
+def test_16bit_jump_table_high_offset():
+    """CLAUDE SAYS: A 16-bit jump table at a segment offset of 0x8000 or above is detected.
+    1234:8000 jmp word ptr cs:[bx + 0x8005]
+    1234:8005 dw 0x8009, 0x800a
+    1234:8009 ret
+    1234:800a ret
+    """
+    code = b"\x2e\xff\xa7\x05\x80" b"\x09\x80\x0a\x80" b"\xc3\xc3"
+    sections = get_sections(code, 0x1234_8000, is_32bit=False)
+    assert [kind for kind, _ in sections] == [
+        SectionType.CODE,
+        SectionType.ADDR_TAB,
+        SectionType.CODE,
+    ]
+    assert [addr for addr, _ in sections[1][1]] == [0x1234_8005, 0x1234_8007]
+
+
+def test_16bit_jump_without_cs_is_not_a_table():
+    """CLAUDE SAYS: A 16-bit indirect jump without a `cs:` prefix reads through DS,
+    so its displacement does not point into the function.
+    1234:0100 jmp word ptr [bx + 0x106]
+    """
+    code = b"\xff\xa7\x06\x01" b"\x90\x90\x90\xc3"
+    sections = get_sections(code, 0x1234_0100, is_32bit=False)
+    assert [kind for kind, _ in sections] == [SectionType.CODE]
+    assert len(sections[0][1]) == 5
+
+
+def test_16bit_data_table():
+    """CLAUDE SAYS: A 16-bit `cs:` read is a data table in the function's code segment.
+    1234:0100 mov al, byte ptr cs:[bx + 0x106]
+    1234:0105 ret
+    1234:0106 db 0, 1, 2
+    """
+    code = b"\x2e\x8a\x87\x06\x01" b"\xc3" b"\x00\x01\x02"
+    sections = get_sections(code, 0x1234_0100, is_32bit=False)
+    assert [kind for kind, _ in sections] == [SectionType.CODE, SectionType.DATA_TAB]
+    assert [addr for addr, _ in sections[1][1]] == [
+        0x1234_0106,
+        0x1234_0107,
+        0x1234_0108,
+    ]
+
+
+def test_jump_table_ends_at_entry_outside_function():
+    """CLAUDE SAYS: Padding after a jump table at the end of a function is not read as entries.
+    1000 jmp dword ptr [eax*4 + 0x100a]
+    1007 ret
+    1008 ret
+    1009 nop
+    100a dd 0x1007, 0x1008
+    1012 int3 (x4)
+    """
+    code = (
+        b"\xff\x24\x85\x0a\x10\x00\x00"
+        b"\xc3\xc3\x90"
+        b"\x07\x10\x00\x00\x08\x10\x00\x00"
+        b"\xcc\xcc\xcc\xcc"
+    )
+    sections = get_sections(code, 0x1000)
+    assert [kind for kind, _ in sections] == [SectionType.CODE, SectionType.ADDR_TAB]
+    assert sections[1][1] == [(0x100A, "dd start + 0x7"), (0x100E, "dd start + 0x8")]

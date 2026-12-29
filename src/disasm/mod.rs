@@ -6,32 +6,32 @@ use pyo3::types::PyString;
 mod formatter;
 pub(crate) mod function;
 mod operand;
+pub(crate) mod reference;
 mod sweep;
-pub(crate) mod symbolic;
 pub(crate) mod xref;
 
 use formatter::new_formatter;
 use function::{Function, Section, SectionType};
-use symbolic::{SymbolicOperand, symbolic_operands};
+use reference::{Reference, possible_refs};
 
-/// CLAUDE SAYS: The decoded sections of one function. Python resolves the symbolic operands
+/// CLAUDE SAYS: The decoded sections of one function. Python resolves the possible references
 /// and `format` writes the text.
 #[pyclass(frozen, module = "reccmp._native")]
 pub struct Disassembly {
     sections: Vec<Section>,
-    symbolic_operands: Vec<SymbolicOperand>,
+    possible_refs: Vec<Reference>,
     start: u64,
 }
 
 #[pymethods]
 impl Disassembly {
-    /// CLAUDE SAYS: `(value, role)` for each value that might be replaced, in instruction order,
-    /// with the role as a `Role` constant.
+    /// CLAUDE SAYS: `(inst_address, value, context)` for each value that might be replaced, in
+    /// instruction order, with the context as a `RefContext` constant.
     #[getter]
-    fn symbolic_operands(&self) -> Vec<(u64, u8)> {
-        self.symbolic_operands
+    fn possible_refs(&self) -> Vec<(u64, u64, u8)> {
+        self.possible_refs
             .iter()
-            .map(|c| (c.value, c.role as u8))
+            .map(|r| (r.ip, r.value, r.context as u8))
             .collect()
     }
 
@@ -51,26 +51,26 @@ impl Disassembly {
     }
 
     /// CLAUDE SAYS: The address and the text of each instruction or table entry, as two lists,
-    /// with `names[i]` in place of symbolic operand `i`. Two lists instead of a list of
+    /// with `names[i]` in place of possible reference `i`. Two lists instead of a list of
     /// `(address, text)` tuples, because Python reads the texts as a list of their own.
     fn format<'py>(
         &self,
         py: Python<'py>,
         names: Vec<Option<String>>,
     ) -> PyResult<(Vec<u64>, Vec<Bound<'py, PyString>>)> {
-        if names.len() != self.symbolic_operands.len() {
+        if names.len() != self.possible_refs.len() {
             return Err(PyValueError::new_err(format!(
                 "expected {} names, got {}",
-                self.symbolic_operands.len(),
+                self.possible_refs.len(),
                 names.len()
             )));
         }
 
         let operand_names = self
-            .symbolic_operands
+            .possible_refs
             .iter()
             .zip(names)
-            .filter_map(|(symbolic, name)| Some((symbolic.ip, symbolic.operand, name?)))
+            .filter_map(|(reference, name)| Some((reference.ip, reference.operand, name?)))
             .collect();
         let mut formatter = new_formatter(operand_names, self.start);
 
@@ -93,13 +93,14 @@ impl Disassembly {
 
 fn disassembly(sections: Vec<Section>, func: Function) -> Disassembly {
     Disassembly {
-        symbolic_operands: symbolic_operands(&sections),
+        possible_refs: possible_refs(&sections),
         sections,
         start: func.start,
     }
 }
 
 #[pyfunction]
+#[pyo3(signature = (data, start, is_32bit=true))]
 pub fn disassemble(data: &[u8], start: u64, is_32bit: bool) -> Disassembly {
     let func = Function {
         bytes: data,

@@ -7,7 +7,7 @@ Section = tuple[SectionType, list[tuple[int, str]]]
 def get_sections(data: bytes, start: int, is_32bit: bool = True) -> list[Section]:
     """CLAUDE SAYS: Each section's kind and its `(address, text)` rows."""
     dis = disassemble(data, start, is_32bit)
-    addrs, lines = dis.format([None] * len(dis.symbolic_operands))
+    addrs, lines = dis.format([None] * len(dis.possible_refs))
     rows = list(zip(addrs, lines))
     ends = [index for index, _ in dis.sections[1:]] + [len(rows)]
     return [(kind, rows[index:end]) for (index, kind), end in zip(dis.sections, ends)]

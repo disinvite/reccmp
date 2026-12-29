@@ -9,7 +9,7 @@ mod _native {
     #[pymodule_export]
     use crate::disasm::function::SectionType;
     #[pymodule_export]
-    use crate::disasm::symbolic::RoleConstants;
+    use crate::disasm::reference::RefContextConstants;
     #[pymodule_export]
     use crate::disasm::xref::{XrefKindConstants, xref_operands};
     #[pymodule_export]

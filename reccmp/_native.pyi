@@ -8,9 +8,8 @@ class SequenceMatcher:
     def get_opcodes(self) -> list[DiffOpcode]: ...
     def ratio(self) -> float: ...
 
-class Role:
-    """CLAUDE SAYS: How Python should decide on the replacement text for a symbolic operand.
-    Each role is an int constant."""
+class RefContext:
+    """The way that a potential reference appears in the instruction."""
 
     POINTER: Final[int]
     INDIRECT_POINTER: Final[int]
@@ -20,6 +19,7 @@ class Role:
     CALL: Final[int]
     JMP: Final[int]
     FAR_CALL: Final[int]
+    CODE_SEGMENT: Final[int]
 
 class SectionType(Enum):
     """CLAUDE SAYS: What a section of the function holds."""
@@ -32,12 +32,14 @@ class Disassembly:
     """CLAUDE SAYS: The decoded sections of one function."""
 
     @property
-    def symbolic_operands(self) -> list[tuple[int, int]]: ...
+    def possible_refs(self) -> list[tuple[int, int, int]]: ...
     @property
     def sections(self) -> list[tuple[int, SectionType]]: ...
     def format(self, names: Sequence[str | None]) -> tuple[list[int], list[str]]: ...
 
-def disassemble(data: bytes, start: int, is_32bit: bool) -> Disassembly: ...
+def disassemble(
+    data: bytes, start: int, is_32bit: bool = True
+) -> Disassembly: ...
 
 class XrefKind:
     """CLAUDE SAYS: How a function uses a value. Each kind is an int constant."""

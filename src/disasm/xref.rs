@@ -5,8 +5,8 @@ use pyo3::prelude::*;
 
 use super::function::{Function, SectionType};
 use super::operand::is_direct_jump;
+use super::reference::possible_ref;
 use super::sweep::sweep;
-use super::symbolic::symbolic_operand;
 
 /// CLAUDE SAYS: How the function uses a value. Python maps each to a `RefType`.
 #[derive(Clone, Copy)]
@@ -39,7 +39,7 @@ fn access(inst: &Instruction, operand: u32) -> Access {
     }
 }
 
-/// CLAUDE SAYS: `(value, kind)` for each symbolic operand in the function's code, with the kind
+/// CLAUDE SAYS: `(value, kind)` for each possible reference in the function's code, with the kind
 /// as an `XrefKind` constant. Skips jumps, and each code section ends at its first ret.
 #[pyfunction]
 pub fn xref_operands(data: &[u8], start: u64) -> Vec<(u64, u8)> {
@@ -61,8 +61,8 @@ pub fn xref_operands(data: &[u8], start: u64) -> Vec<(u64, u8)> {
                 continue;
             }
             for operand in 0..inst.op_count() {
-                if let Some(symbolic) = symbolic_operand(inst, operand) {
-                    operands.push((symbolic.value, access(inst, operand) as u8));
+                if let Some(reference) = possible_ref(inst, operand) {
+                    operands.push((reference.value, access(inst, operand) as u8));
                 }
             }
         }
